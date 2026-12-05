@@ -1,50 +1,20 @@
 """Poll the crawler's committed releases; organize releases across numbered competition folders."""
 import asyncio
-import fcntl
-import hashlib
 import io
-import json
 import logging
 import math
 import os
-import stat
 import time
-from contextlib import contextmanager
 
 import discord
 
-from .archive import Challenge, Handout, atomic_write, challenge_id, children, component, encode, events, read_catalog
+from .archive import (PACKAGE, atomic_write, challenge_id, children, component, crawler_read,
+                      delivery_stamp, encode, events, file_stamp, read_catalog, read_challenge, release_files)
 from .discord_sync import enroll_members
 from .sync import CATALOG, exclusive
 
 log = logging.getLogger(__name__)
 INTERVAL = 15
-PACKAGE = "attachments.tar.gz"
-
-
-@contextmanager
-def crawler_read(event):
-    fd = os.open(event, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        yield
-    finally:
-        os.close(fd)
-
-
-def release_stamp(folder):
-    stamps = []
-    for name in ("README.md", PACKAGE):
-        try:
-            info = (folder / name).lstat()
-        except FileNotFoundError:
-            if name == "README.md":
-                return None
-            break
-        if not stat.S_ISREG(info.st_mode):
-            return None
-        stamps.append((info.st_ino, info.st_size, info.st_mtime_ns))
-    return json.dumps(stamps)
 
 
 def releases(event):
@@ -52,7 +22,7 @@ def releases(event):
         found = {}
         for category in children(event):
             for folder in children(category):
-                stamp = release_stamp(folder)
+                stamp = delivery_stamp(release_files(folder))
                 if stamp:
                     key = (event.name, component(category.name), component(folder.name))
                     found[key] = stamp
@@ -70,29 +40,28 @@ def discover(archive, first_number):
     return found, waiting
 
 
-def open_release(archive, repo, key, expected):
+def open_release(archive, repo, key, expected, first_number):
     """Keep the opened inode for upload while allowing the crawler to replace its files."""
     folder = archive.joinpath(*key)
     package = None
     try:
         with crawler_read(archive / key[0]):
-            if folder.resolve() != folder or release_stamp(folder) != expected:
+            if folder.resolve() != folder:
+                raise ValueError("Release path changed during discovery")
+            files = release_files(folder)
+            if delivery_stamp(files) != expected:
                 raise ValueError("Release changed during discovery")
-            raw = (folder / "README.md").read_bytes()
-            handouts = ()
-            if (folder / PACKAGE).is_file():
-                package = (folder / PACKAGE).open("rb")
-                digest = hashlib.file_digest(package, "sha256").hexdigest()
-                handouts = (Handout(PACKAGE, os.fstat(package.fileno()).st_size, digest),)
-                package.seek(0)
-            elif b"](attachments.tar.gz)" in raw:
+            result = read_challenge(folder, key, files)
+            if result is None:
                 raise ValueError("Waiting for the handout referenced by the prompt")
-            if release_stamp(folder) != expected:
-                raise ValueError("Release changed while reading")
-        entry = Challenge(key, hashlib.sha256(raw).hexdigest(), handouts)
+            entry, raw = result
+            if PACKAGE in files:
+                package = (folder / PACKAGE).open("rb")
+                if file_stamp(os.fstat(package.fileno())) != files[PACKAGE]:
+                    raise ValueError("Handout changed during discovery")
         runtime = repo / ".runtime"
         with exclusive(runtime / "refresh.lock"):
-            entries = read_catalog(runtime / CATALOG)
+            entries = read_catalog(runtime / CATALOG, first_number)
             entries[key] = entry
             atomic_write(runtime.joinpath("challenges", *key, "README.md"), raw)
             atomic_write(runtime / CATALOG, encode(entries))
@@ -189,13 +158,15 @@ class ArchiveWatcher:
                     if event not in parents:
                         parents[event] = await bot.publisher.parent(anchor, event, bot.store.channels(anchor.guild.id))
                     parent = parents[event]
-                    entry, package = await asyncio.to_thread(open_release, bot.archive, bot.repo, key, stamp)
+                    entry, package = await asyncio.to_thread(open_release, bot.archive, bot.repo, key, stamp,
+                                                            bot.first_number)
                     try:
                         await bot.publisher.publish(parent, entry)
                         card = bot.store.card(parent.id, entry.identifier)
                         thread = await bot.publisher.thread(parent, card.message, entry, card.status)
                         if package:
-                            await send_package(thread, bot.user.id, entry.handouts[0], package)
+                            handout = next(h for h in entry.handouts if h.name == PACKAGE)
+                            await send_package(thread, bot.user.id, handout, package)
                         if card.status == "unfinished":
                             if parent.id not in rosters:
                                 rosters[parent.id] = [m async for m in parent.guild.fetch_members(limit=None)

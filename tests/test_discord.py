@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 
-from ctf_tidy.archive import Challenge, scan
+from ctf_tidy.archive import Challenge, encode, scan
 from ctf_tidy.bot import Bot
 from ctf_tidy.discord_sync import Publisher, card_payload, enroll_members, marker, title
 from ctf_tidy.picker import Picker
@@ -180,6 +180,20 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(send.await_args.kwargs["ephemeral"])
             self.assertIsInstance(send.await_args.kwargs["view"], Picker)
             self.assertIn("Choose a competition", send.await_args.args[0])
+
+    async def test_status_picker_filters_pre_upgrade_catalog_and_channels(self):
+        old = Challenge(("3-old", "misc", "earlier"), "a"*64, ())
+        entries = {entry.key: entry for entry in (old, self.entry)}
+        catalog = self.root / ".runtime/catalog.json"
+        catalog.parent.mkdir(exist_ok=True)
+        catalog.write_bytes(encode(entries))
+        bot = MagicMock(repo=self.root, first_number=4)
+        bot.available.return_value = {old.key[0]: self.parent, self.entry.key[0]: self.parent}
+        interaction = MagicMock()
+        interaction.response.send_message = AsyncMock()
+        await Bot.update_challenge(bot, interaction)
+        picker = interaction.response.send_message.await_args.kwargs["view"]
+        self.assertEqual(picker.choices(), [self.entry.key[0]])
 
     async def test_form_pagination_drill_down_and_apply(self):
         self.store.bind(22, "29-event", 21)

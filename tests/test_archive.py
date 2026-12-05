@@ -1,4 +1,6 @@
+import fcntl
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -27,6 +29,7 @@ class ArchiveTests(unittest.TestCase):
         (self.folder / "solution.py").write_text("personal notes")
         (self.folder / "linked.png").symlink_to(self.folder / "solution.py")
         (self.archive / "2-old" / "misc" / "Same").mkdir(parents=True)
+        (self.archive / "2-old/misc/Same/README.md").touch()
 
     def test_roundtrip_changes_and_privacy(self):
         first = reconcile(self.repo, self.archive)
@@ -47,6 +50,30 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode(json.dumps(invalid))
 
+    def test_manual_refresh_waits_for_finished_crawler_release(self):
+        snapshot = reconcile(self.repo, self.archive)
+        catalog = self.repo / ".runtime/catalog.json"
+        cached = self.repo / ".runtime/challenges/10-new/misc/Same/README.md"
+        old_catalog, old_prompt = catalog.read_bytes(), cached.read_bytes()
+        fd = os.open(self.archive / "10-new", os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            (self.folder / "README.md").write_text("Draft")
+            with self.assertRaisesRegex(RuntimeError, "10-new"):
+                reconcile(self.repo, self.archive)
+            self.assertEqual(cached.read_bytes(), old_prompt)
+            self.assertEqual(catalog.read_bytes(), old_catalog)
+        finally:
+            os.close(fd)
+        (self.folder / "README.md").write_text("[Handouts](attachments.tar.gz)")
+        (self.folder.parent / "Not ready").mkdir()
+        waiting = reconcile(self.repo, self.archive)
+        self.assertEqual(waiting.entries, snapshot.entries)
+        self.assertEqual(cached.read_bytes(), old_prompt)
+        (self.folder / "attachments.tar.gz").write_bytes(b"fixture")
+        ready = reconcile(self.repo, self.archive)
+        self.assertEqual((ready.changed, ready.added), (1, 0))
+
     def test_git_roundtrip_with_remote_only_challenge_and_unrelated_staged_file(self):
         git(self.repo, "init", "-b", "main")
         git(self.repo, "config", "user.name", "Test")
@@ -60,8 +87,10 @@ class ArchiveTests(unittest.TestCase):
         git(self.repo, "remote", "add", "origin", str(remote))
         (self.repo / ".runtime/catalog.json").unlink()
         (self.repo / "catalog.json").unlink()
+        (self.archive / "2-old/misc/Same/README.md").unlink()
         (self.archive / "2-old/misc/Same").rmdir()
         (self.archive / "12-next/misc/New").mkdir(parents=True)
+        (self.archive / "12-next/misc/New/README.md").touch()
         (self.repo / "draft.txt").write_text("unrelated work")
         git(self.repo, "add", "draft.txt")
         before = git(remote, "rev-parse", "main")

@@ -1,15 +1,19 @@
 """Read competition directories and produce a deterministic, publishable catalog."""
+import fcntl
 import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 EVENT = re.compile(r"^(\d+)[-_ ]\S")
 MEDIA = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".wav", ".mp3", ".ogg"}
 PACKAGES = (".tar.gz", ".tgz", ".zip", ".tar.xz", ".tar.bz2", ".7z")
+PACKAGE = "attachments.tar.gz"
 Key = tuple[str, str, str]
 
 
@@ -79,28 +83,78 @@ def events(root, first_number):
     return [p for p in children(root) if EVENT.match(p.name) and competition_number(p.name) >= first_number]
 
 
+@contextmanager
+def crawler_read(event):
+    fd = os.open(event, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def file_stamp(info):
+    return (info.st_ino, info.st_size, info.st_mtime_ns)
+
+
+def release_files(folder):
+    files = {}
+    for path in folder.iterdir():
+        name = path.name
+        if name != "README.md" and (name.startswith(".") or
+                (path.suffix.lower() not in MEDIA and not name.lower().endswith(PACKAGES))):
+            continue
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode):
+            files[name] = file_stamp(info)
+        elif name in ("README.md", PACKAGE):
+            return {}
+    return files if "README.md" in files else {}
+
+
+def delivery_stamp(files):
+    if not files:
+        return None
+    # Preserve delivery checkpoints for existing README/package-only releases.
+    parts = [files[name] for name in ("README.md", PACKAGE) if name in files]
+    parts.extend((name, *files[name]) for name in sorted(files.keys() - {"README.md", PACKAGE}))
+    return json.dumps(parts)
+
+
+def read_challenge(folder, key, files):
+    """Read a committed inventory under the event lock. Leave a pending bundle for the next scan."""
+    if not files:
+        return None
+    raw = (folder / "README.md").read_bytes()
+    if PACKAGE not in files and b"](attachments.tar.gz)" in raw:
+        return None
+    handouts = []
+    for name in sorted(files.keys() - {"README.md"}):
+        with (folder / name).open("rb") as stream:
+            size = files[name][1]
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        handouts.append(Handout(component(name), size, digest))
+    if release_files(folder) != files:
+        raise ValueError("Release changed while reading")
+    return Challenge(key, hashlib.sha256(raw).hexdigest(), tuple(handouts)), raw
+
+
 def scan(root, copies, first_number=0):
     if not root.is_dir():
         raise ValueError("Archive directory is unavailable")
     entries = {}
     for event in events(root, first_number):
-        for category in children(event):
-            for folder in children(category):
-                key = tuple(component(p.name) for p in (event, category, folder))
-                readme = folder / "README.md"
-                prompt = readme.read_bytes() if readme.is_file() and not readme.is_symlink() else b""
-                handouts = []
-                for file in sorted(folder.iterdir()):
-                    if file.is_symlink() or file.name.startswith(".") or not file.is_file():
-                        continue
-                    if file.suffix.lower() not in MEDIA and not file.name.lower().endswith(PACKAGES):
-                        continue
-                    with file.open("rb") as stream:
-                        size = os.fstat(stream.fileno()).st_size
-                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                    handouts.append(Handout(component(file.name), size, digest))
-                entries[key] = Challenge(key, hashlib.sha256(prompt).hexdigest(), tuple(handouts))
-                atomic_write(copies.joinpath(*key, "README.md"), prompt)
+        try:
+            with crawler_read(event):
+                for category in children(event):
+                    for folder in children(category):
+                        key = tuple(component(p.name) for p in (event, category, folder))
+                        result = read_challenge(folder, key, release_files(folder))
+                        if result is not None:
+                            entries[key], prompt = result
+                            atomic_write(copies.joinpath(*key, "README.md"), prompt)
+        except BlockingIOError:
+            raise RuntimeError(f"The crawler is updating {event.name}. Retry refresh when it finishes.") from None
     return entries
 
 
@@ -137,7 +191,8 @@ def decode(raw):
         raise ValueError("Malformed catalog") from exc
 
 
-def read_catalog(path):
+def read_catalog(path, first_number=0):
     if path.is_symlink():
         raise ValueError("Catalog path is a symlink")
-    return decode(path.read_bytes()) if path.exists() else {}
+    entries = decode(path.read_bytes()) if path.exists() else {}
+    return {k: v for k, v in entries.items() if competition_number(k[0]) >= first_number}

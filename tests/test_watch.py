@@ -13,6 +13,7 @@ import discord
 from ctf_tidy.archive import Handout, challenge_id, read_catalog
 from ctf_tidy.discord_sync import Publisher
 from ctf_tidy.state import Store
+from ctf_tidy.sync import reconcile
 from ctf_tidy.watch import ArchiveWatcher, PACKAGE, releases, send_package
 
 
@@ -114,6 +115,38 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         calls = self.bot.publisher.publish.await_count
         await self.w.scan()
         self.assertEqual(self.bot.publisher.publish.await_count, calls)
+
+    async def test_manual_and_automatic_inventories_match_across_updates(self):
+        (self.folder / "README.md").write_text("[image](diagram.png)")
+        (self.folder / PACKAGE).write_bytes(b"bundle")
+        (self.folder / "a.zip").write_bytes(b"inventory only")
+        image = self.folder / "diagram.png"
+        image.write_bytes(b"first image")
+        old = self.archive / "3-old/misc/Legacy"
+        old.mkdir(parents=True)
+        (old / "README.md").touch()
+        original = reconcile(self.repo, self.archive)
+        self.assertEqual(len(original.entries), 2)
+        await self.w.scan()
+        await self.w.scan()
+        key = ("4-event", "misc", "New")
+        catalog = self.repo / ".runtime/catalog.json"
+        self.assertEqual(read_catalog(catalog), {key: original.entries[key]})
+        self.assertEqual(self.uploads, [(PACKAGE, b"bundle")])
+        self.store.checkpoint(22, challenge_id(key), status="solved", applied="solved")
+        self.thread.add_user.reset_mock()
+        image.rename(self.folder / "renamed.png")
+        await self.w.scan()
+        await self.w.scan()
+        updated = read_catalog(catalog)
+        self.assertEqual([h.name for h in updated[key].handouts], ["a.zip", PACKAGE, "renamed.png"])
+        self.assertEqual(reconcile(self.repo, self.archive, first_number=4).changed, 0)
+        self.assertEqual(read_catalog(catalog), updated)
+        self.assertEqual(self.uploads, [(PACKAGE, b"bundle")])
+        self.assertEqual(self.store.card(22, challenge_id(key)).status, "solved")
+        self.thread.add_user.assert_not_awaited()
+        await self.w.scan()
+        self.assertEqual(self.bot.publisher.publish.await_count, 2)
 
     async def test_updated_done_release_delivers_without_enrollment(self):
         ident = challenge_id(("4-event", "misc", "New"))

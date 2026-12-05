@@ -44,13 +44,10 @@ class Refresh:
 
 
 def reconcile(repo, archive, remote="", branch="main", publish=False, first_number=0):
-    def eligible(entries):
-        return {k: v for k, v in entries.items() if competition_number(k[0]) >= first_number}
-
     runtime = repo / ".runtime"
     with exclusive(runtime / "refresh.lock"):
-        previous = eligible(read_catalog(runtime / CATALOG))
-        seed = eligible(read_catalog(repo / CATALOG))
+        previous = read_catalog(runtime / CATALOG, first_number)
+        seed = read_catalog(repo / CATALOG, first_number)
         device = scan(archive, runtime / "challenges", first_number)
         merged = previous | seed | device
         device_only = imported = different = 0
@@ -63,7 +60,7 @@ def reconcile(repo, archive, remote="", branch="main", publish=False, first_numb
                     "--", url, str(stage))
                 snapshot = stage / CATALOG
                 historical = read_catalog(snapshot)
-                upstream = eligible(historical)
+                upstream = {k: v for k, v in historical.items() if competition_number(k[0]) >= first_number}
                 device_only = len(device.keys() - upstream.keys())
                 imported = len(upstream.keys() - device.keys())
                 different = sum(device[k] != upstream[k] for k in device.keys() & upstream.keys())

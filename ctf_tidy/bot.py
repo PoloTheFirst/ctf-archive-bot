@@ -109,7 +109,8 @@ class Bot(discord.Client):
 
     async def update_challenge(self, interaction: discord.Interaction):
         available = self.available(interaction)
-        entries = {k: v for k, v in read_catalog(self.repo / ".runtime" / CATALOG).items() if k[0] in available}
+        catalog = read_catalog(self.repo / ".runtime" / CATALOG, self.first_number)
+        entries = {k: v for k, v in catalog.items() if k[0] in available}
         if not entries:
             await interaction.response.send_message("No challenges available. A server manager can run /ctf refresh.",
                                                     ephemeral=True)
