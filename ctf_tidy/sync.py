@@ -37,7 +37,9 @@ class Refresh:
     entries: dict
     added: int
     changed: int
+    device_only: int
     from_remote: int
+    different: int
     github_changed: bool
 
 
@@ -48,7 +50,7 @@ def reconcile(repo, archive, remote="", branch="main", publish=False):
         seed = read_catalog(repo / CATALOG)
         device = scan(archive, runtime / "challenges")
         merged = previous | seed | device
-        imported = 0
+        device_only = imported = different = 0
         pushed = False
         if remote:
             url = git(repo, "remote", "get-url", "--", remote)
@@ -58,7 +60,9 @@ def reconcile(repo, archive, remote="", branch="main", publish=False):
                     "--", url, str(stage))
                 snapshot = stage / CATALOG
                 upstream = read_catalog(snapshot)
+                device_only = len(device.keys() - upstream.keys())
                 imported = len(upstream.keys() - device.keys())
+                different = sum(device[k] != upstream[k] for k in device.keys() & upstream.keys())
                 merged = previous | seed | upstream | device
                 if publish and merged != upstream:
                     atomic_write(snapshot, encode(merged))
@@ -71,4 +75,4 @@ def reconcile(repo, archive, remote="", branch="main", publish=False):
         atomic_write(runtime / CATALOG, encode(merged))
         return Refresh(merged, len(merged.keys() - previous.keys()),
                        sum(merged[k] != previous[k] for k in merged.keys() & previous.keys()),
-                       imported, pushed)
+                       device_only, imported, different, pushed)

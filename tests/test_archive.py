@@ -68,7 +68,8 @@ class ArchiveTests(unittest.TestCase):
         self.assertFalse(reconcile(self.repo, self.archive, "origin").github_changed)
         self.assertEqual(git(remote, "rev-parse", "main"), before)
         first = reconcile(self.repo, self.archive, "origin", publish=True)
-        self.assertEqual((len(first.entries), first.from_remote, first.github_changed), (3, 1, True))
+        self.assertEqual((len(first.entries), first.device_only, first.from_remote, first.different,
+                          first.github_changed), (3, 1, 1, 0, True))
         self.assertEqual(git(remote, "ls-tree", "--name-only", "main"), "catalog.json")
         self.assertEqual(decode(git(remote, "show", "main:catalog.json")), first.entries)
         self.assertEqual(git(self.repo, "diff", "--cached", "--name-only"), "draft.txt")

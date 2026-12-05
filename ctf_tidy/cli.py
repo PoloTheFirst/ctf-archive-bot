@@ -32,8 +32,10 @@ def main():
     publish = config.get("CTF_PUBLISH_CATALOG", "0") == "1"
     if args.command == "catalog":
         r = reconcile(repo, archive, remote, branch, publish)
-        print(f"{len(r.entries)} challenges, {r.added} added, {r.changed} changed, "
-              f"{r.from_remote} upstream only. Git push: {r.github_changed}.")
+        print(f"Local catalog · {len(r.entries)} challenges, {r.added} added, {r.changed} changed.")
+        if remote:
+            print(f"Git comparison · {r.device_only} device only, {r.from_remote} upstream only, "
+                  f"{r.different} different. Catalog pushed: {r.github_changed}.")
         return
     token = config.get("DISCORD_BOT_TOKEN")
     current = config.get("CTF_CURRENT_COMPETITION")

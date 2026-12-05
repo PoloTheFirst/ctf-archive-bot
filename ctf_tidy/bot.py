@@ -94,10 +94,13 @@ class Bot(discord.Client):
                     except (discord.HTTPException, OSError, ValueError) as exc:
                         failures.append(f"{'/'.join(key)} ({type(exc).__name__})")
                         log.exception("Cannot publish %s", key)
-            location = "GitHub catalog" if self.remote else "Local catalog"
-            message = (f"{location} · {len(result.entries)} challenges, {result.added} added, "
+            message = (f"Local catalog · {len(result.entries)} challenges, {result.added} added, "
                        f"{result.changed} changed.\nDiscord · {counts['posted']} posted, "
                        f"{counts['updated']} updated, {counts['unchanged']} unchanged.")
+            if self.remote:
+                action = "Catalog pushed." if result.github_changed else "Branch unchanged."
+                message += (f"\nGit comparison · {result.device_only} device only, "
+                            f"{result.from_remote} upstream only, {result.different} different. {action}")
             if failures:
                 message += f"\n{len(failures)} failed. Run refresh to retry.\n" + "\n".join(failures[:3])
             await interaction.edit_original_response(content=message[:1950])
