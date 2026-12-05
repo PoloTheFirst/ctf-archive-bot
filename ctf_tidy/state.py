@@ -1,7 +1,7 @@
 import sqlite3
 from dataclasses import dataclass
 
-from .archive import EVENT, competition_number
+from .archive import EVENT, challenge_id, competition_number, replaced_paths
 
 STATES = {"unfinished": ("Unfinished", ""), "solved": ("Solved live", "✅"),
           "upsolved": ("Upsolved", "☑️")}
@@ -28,6 +28,9 @@ class Store:
                 parent INTEGER, key TEXT, message INTEGER, signature TEXT DEFAULT '',
                 status TEXT DEFAULT 'unfinished', applied TEXT DEFAULT '',
                 PRIMARY KEY(parent, key)
+            );
+            CREATE TABLE IF NOT EXISTS retired_threads (
+                parent INTEGER, message INTEGER, PRIMARY KEY(parent, message)
             );
         """)
 
@@ -68,6 +71,24 @@ class Store:
     def reserve(self, parent, key):
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO cards(parent,key) VALUES(?,?)", (parent, key))
+
+    def retire_moved(self, guild, archive, catalog, live_keys):
+        channels = self.channels(guild)
+        with self.db:
+            for old in replaced_paths(archive, catalog, live_keys):
+                parent = channels.get(old[0])
+                key = challenge_id(old)
+                card = self.card(parent, key)
+                if card is None:
+                    continue
+                if card.message:
+                    self.db.execute("INSERT OR IGNORE INTO retired_threads VALUES(?,?)", (parent, card.message))
+                self.db.execute("DELETE FROM cards WHERE parent=? AND key=?", (parent, key))
+                self.db.execute("DELETE FROM watch_delivery WHERE parent=? AND key=?", (parent, key))
+
+    def was_retired(self, parent, message):
+        return self.db.execute("SELECT 1 FROM retired_threads WHERE parent=? AND message=?",
+                               (parent, message)).fetchone() is not None
 
     def checkpoint(self, parent, key, **fields):
         if fields.keys() - {"message", "signature", "status", "applied"}:

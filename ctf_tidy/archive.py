@@ -38,6 +38,24 @@ def children(folder):
                    and not p.is_symlink() and p.is_dir()), key=lambda p: p.name)
 
 
+def has_challenge_folder(root, key):
+    folder = root.joinpath(*key)
+    return folder.is_dir() and folder.resolve() == folder
+
+
+def replaced_paths(root, catalog, live_keys):
+    """Find former paths whose challenge now exists under another category in the same event."""
+    by_name = {}
+    for event, category, name in live_keys:
+        by_name.setdefault((event, name), []).append((event, category, name))
+    for old in catalog:
+        if old in live_keys or has_challenge_folder(root, old):
+            continue
+        matches = by_name.get((old[0], old[2]), ())
+        if any(has_challenge_folder(root, new) for new in matches):
+            yield old
+
+
 def atomic_write(path, data):
     if path.exists() and path.read_bytes() == data:
         return

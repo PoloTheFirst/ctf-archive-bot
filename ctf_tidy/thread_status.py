@@ -4,7 +4,9 @@ import time
 
 import discord
 
+from .archive import challenge_id, has_challenge_folder, read_catalog
 from .discord_sync import marked_status
+from .sync import CATALOG
 
 log = logging.getLogger(__name__)
 
@@ -14,10 +16,23 @@ class ThreadStatusSync:
         self.bot = bot
         self.last_scan = 0
 
-    async def observe(self, parent, thread_id, name, key):
+    def tracked(self, channels):
+        catalog = read_catalog(self.bot.repo / ".runtime" / CATALOG, self.bot.first_number)
+        paths = {parent: {} for parent in channels.values()}
+        for key, entry in catalog.items():
+            if key[0] in channels and has_challenge_folder(self.bot.archive, key):
+                paths[channels[key[0]]][entry.identifier] = key
+        tracked = {}
+        for parent, active in paths.items():
+            messages = self.bot.store.tracked_threads(parent)
+            tracked[parent] = {message: active[ident] for message, ident in messages.items() if ident in active}
+        return tracked
+
+    async def observe(self, parent, thread_id, name, path):
         mark = marked_status(name)
-        if not mark or key is None:
+        if not mark or path is None:
             return
+        key = challenge_id(path)
         async with self.bot.publisher.status_lock:
             card = self.bot.store.card(parent, key)
             if not card or card.message != thread_id or card.status != card.applied or card.status == mark:
@@ -26,13 +41,12 @@ class ThreadStatusSync:
             thread = await self.bot.fetch_channel(thread_id)
             if isinstance(thread, discord.Thread) and thread.parent_id == parent:
                 current = marked_status(thread.name)
-                if current and current != card.status:
+                if current and current != card.status and has_challenge_folder(self.bot.archive, path):
                     self.bot.store.checkpoint(parent, key, status=current, applied=current)
 
     async def scan(self, guild):
         store = self.bot.store
-        parents = store.channels(guild.id, self.bot.first_number).values()
-        remaining = {parent: store.tracked_threads(parent) for parent in parents}
+        remaining = self.tracked(store.channels(guild.id, self.bot.first_number))
 
         async def inspect(thread):
             key = remaining.get(thread.parent_id, {}).pop(thread.id, None)

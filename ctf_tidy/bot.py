@@ -7,7 +7,7 @@ from collections import Counter
 import discord
 from discord import app_commands
 
-from .archive import atomic_write, competition_number, competition_order, read_catalog
+from .archive import atomic_write, competition_order, has_challenge_folder, read_catalog
 from .discord_sync import CHANNEL_TYPES, Publisher, enroll_members, marked_status
 from .picker import Picker
 from .state import Store
@@ -55,9 +55,10 @@ class Bot(discord.Client):
         name = payload.data.get("name", "")
         if not marked_status(name):
             return
-        if payload.parent_id in self.store.channels(payload.guild_id, self.first_number).values():
-            key = self.store.tracked_threads(payload.parent_id).get(payload.thread_id)
-            await self.thread_status.observe(payload.parent_id, payload.thread_id, name, key)
+        channels = self.store.channels(payload.guild_id, self.first_number)
+        if payload.parent_id in channels.values():
+            path = self.thread_status.tracked(channels)[payload.parent_id].get(payload.thread_id)
+            await self.thread_status.observe(payload.parent_id, payload.thread_id, name, path)
 
     async def on_ready(self):
         self.online = True
@@ -112,7 +113,7 @@ class Bot(discord.Client):
     async def update_challenge(self, interaction: discord.Interaction):
         available = self.available(interaction)
         catalog = read_catalog(self.repo / ".runtime" / CATALOG, self.first_number)
-        entries = {k: v for k, v in catalog.items() if k[0] in available}
+        entries = {k: v for k, v in catalog.items() if k[0] in available and has_challenge_folder(self.archive, k)}
         if not entries:
             await interaction.response.send_message("No challenges available. A server manager can run /ctf refresh.",
                                                     ephemeral=True)
@@ -138,8 +139,7 @@ class Bot(discord.Client):
             if not isinstance(anchor, CHANNEL_TYPES) or anchor.guild.id != interaction.guild_id:
                 raise ValueError("Competition channel is unavailable")
             known = self.store.channels(anchor.guild.id)
-            events = sorted({k[0] for k in result.entries
-                             if competition_number(k[0]) >= self.first_number}, key=competition_order)
+            events = sorted({k[0] for k in result.device}, key=competition_order)
             enrollment = []
             for event in events:
                 try:
@@ -148,14 +148,14 @@ class Bot(discord.Client):
                     failures.append(f"{event} ({type(exc).__name__})")
                     log.exception("Cannot prepare competition channel %s", event)
                     continue
-                for key, entry in result.entries.items():
+                for key, entry in result.device.items():
                     if key[0] != event:
                         continue
                     try:
                         counts[await self.publisher.publish(parent, entry)] += 1
                         card = self.store.card(parent.id, entry.identifier)
                         if card.status == "unfinished":
-                            enrollment.append((parent, card.message))
+                            enrollment.append((parent, card.message, key))
                     except (discord.HTTPException, OSError, ValueError) as exc:
                         failures.append(f"{'/'.join(key)} ({type(exc).__name__})")
                         log.exception("Cannot publish %s", key)
@@ -164,19 +164,23 @@ class Bot(discord.Client):
                     f"{len(enrollment)} challenge threads ready. Checking server membership…"))
                 roster = [member async for member in anchor.guild.fetch_members(limit=None)]
                 eligible = {}
-                for parent, thread_id in enrollment:
+                for parent, thread_id, key in enrollment:
+                    if not has_challenge_folder(self.archive, key):
+                        continue
                     if parent.id not in eligible:
                         eligible[parent.id] = [m for m in roster if parent.permissions_for(m).view_channel]
                     try:
                         thread = await self.fetch_channel(thread_id)
                         if not isinstance(thread, discord.Thread) or thread.parent_id != parent.id:
                             raise ValueError("Challenge thread belongs to another channel")
-                        added, failed = await enroll_members(thread, eligible[parent.id])
+                        added, failed = await enroll_members(thread, eligible[parent.id],
+                                                             current=lambda: has_challenge_folder(self.archive, key))
                         counts["joined"] += added
                         counts["member_errors"] += failed
                     except (ValueError, discord.HTTPException) as exc:
                         failures.append(f"Thread enrollment {thread_id} ({type(exc).__name__})")
                         log.exception("Cannot reconcile thread membership")
+            self.store.retire_moved(anchor.guild.id, self.archive, result.entries, result.device)
             message = (f"Local catalog · {len(result.entries)} challenges, {result.added} added, "
                        f"{result.changed} changed.\nDiscord · {counts['posted']} posted, "
                        f"{counts['updated']} updated, {counts['unchanged']} unchanged.\n"

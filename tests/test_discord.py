@@ -26,6 +26,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         self.client.fetch_channel = AsyncMock()
         self.p = Publisher(self.client, self.store, self.root, self.root / "archive", "4-current")
         self.entry = Challenge(("4-current", "misc", "example"), hashlib.sha256(b"").hexdigest(), ())
+        self.p.archive.joinpath(*self.entry.key).mkdir(parents=True)
         self.parent = MagicMock(spec=discord.TextChannel)
         self.parent.id = 21
         self.parent.guild = MagicMock(id=22, filesize_limit=1024)
@@ -118,7 +119,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         for entry, status, thread_id in [(self.entry, "solved", 23), (other, "upsolved", 24)]:
             self.store.reserve(21, entry.identifier)
             self.store.checkpoint(21, entry.identifier, message=thread_id, status=status, applied=status)
-        bot = MagicMock(work=asyncio.Lock(), store=self.store, first_number=0, remote="")
+        bot = MagicMock(work=asyncio.Lock(), store=self.store, archive=self.p.archive, first_number=0, remote="")
         bot.get_channel.return_value = self.parent
         bot.publisher.parent = AsyncMock(return_value=self.parent)
         bot.publisher.publish = AsyncMock(return_value="unchanged")
@@ -127,7 +128,8 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         interaction.response.defer = AsyncMock()
         interaction.edit_original_response = AsyncMock()
         interaction.is_expired.return_value = False
-        result = SimpleNamespace(entries={x.key: x for x in (self.entry, other)}, added=0, changed=0)
+        entries = {x.key: x for x in (self.entry, other)}
+        result = SimpleNamespace(entries=entries, device=entries, added=0, changed=0)
         async def roster(**kwargs):
             yield SimpleNamespace(id=1)
         self.parent.guild.fetch_members = MagicMock(side_effect=roster)
@@ -187,13 +189,24 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         catalog = self.root / ".runtime/catalog.json"
         catalog.parent.mkdir(exist_ok=True)
         catalog.write_bytes(encode(entries))
-        bot = MagicMock(repo=self.root, first_number=4)
+        bot = MagicMock(repo=self.root, archive=self.p.archive, first_number=4)
         bot.available.return_value = {old.key[0]: self.parent, self.entry.key[0]: self.parent}
         interaction = MagicMock()
         interaction.response.send_message = AsyncMock()
         await Bot.update_challenge(bot, interaction)
         picker = interaction.response.send_message.await_args.kwargs["view"]
         self.assertEqual(picker.choices(), [self.entry.key[0]])
+
+    async def test_disappearing_folder_rejects_an_open_picker_and_stale_publication(self):
+        await self.p.publish(self.parent, self.entry)
+        folder = self.p.archive.joinpath(*self.entry.key[:2])
+        folder.rename(folder.with_name("renamed"))
+        with self.assertRaisesRegex(ValueError, "Open /ctf update again"):
+            await self.p.apply_status(self.parent, self.entry, "solved")
+        with self.assertRaisesRegex(ValueError, "folder has moved"):
+            await self.p.publish(self.parent, self.entry)
+        self.assertEqual(self.store.card(self.parent.id, self.entry.identifier).status, "unfinished")
+        self.thread.edit.assert_not_awaited()
 
     async def test_form_pagination_drill_down_and_apply(self):
         self.store.bind(22, "29-event", 21)
@@ -223,7 +236,6 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
 
     def test_prompt_inventory_and_linked_media_only(self):
         folder = self.p.archive.joinpath(*self.entry.key)
-        folder.mkdir(parents=True)
         (folder / "README.md").write_text("Listen to [sample](sample.wav).")
         for name in ("sample.wav", "other.jpg", "handout.zip"):
             (folder / name).write_bytes(b"test")

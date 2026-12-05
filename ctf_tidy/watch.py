@@ -9,7 +9,8 @@ import time
 import discord
 
 from .archive import (PACKAGE, atomic_write, challenge_id, children, component, crawler_read,
-                      delivery_stamp, encode, events, file_stamp, read_catalog, read_challenge, release_files)
+                      delivery_stamp, encode, events, file_stamp, has_challenge_folder, read_catalog,
+                      read_challenge, release_files)
 from .discord_sync import enroll_members
 from .sync import CATALOG, exclusive
 
@@ -72,7 +73,7 @@ def open_release(archive, repo, key, expected, first_number):
         raise
 
 
-async def send_package(thread, bot_id, handout, stream):
+async def send_package(thread, bot_id, handout, stream, *, current=lambda: True):
     # The digest marker also recovers a successful send whose reply was lost.
     limit = thread.guild.filesize_limit
     chunk = min(limit, 8 * 1024**2) if handout.size > limit else max(handout.size, 1)
@@ -83,13 +84,15 @@ async def send_package(thread, bot_id, handout, stream):
         if message.author.id == bot_id and message.attachments:
             sent.update(e.footer.text for e in message.embeds if e.footer.text)
     missing = [i for i in range(count) if f"{prefix}{i}" not in sent]
-    if not missing:
+    if not missing or not current():
         return
     archived = thread.archived
     if archived:
         await thread.edit(archived=False, reason="Deliver competition handouts")
     try:
         for i in missing:
+            if not current():
+                return
             stream.seek(i * chunk)
             data = await asyncio.to_thread(stream.read, chunk)
             if len(data) != min(chunk, handout.size - i * chunk):
@@ -145,8 +148,6 @@ class ArchiveWatcher:
                     ready.append((key, stamp))
         idle_state = "Waiting for the crawler" if waiting else "Watching"
         self.state = "Waiting for files to settle" if self.pending else idle_state
-        if not ready:
-            return
         parents = {bot.publisher.current: anchor}
         rosters = {}
         errors = []
@@ -161,27 +162,33 @@ class ArchiveWatcher:
                     entry, package = await asyncio.to_thread(open_release, bot.archive, bot.repo, key, stamp,
                                                             bot.first_number)
                     try:
+                        def current():
+                            return has_challenge_folder(bot.archive, key)
                         await bot.publisher.publish(parent, entry)
                         card = bot.store.card(parent.id, entry.identifier)
                         thread = await bot.publisher.thread(parent, card.message, entry, card.status)
                         if package:
                             handout = next(h for h in entry.handouts if h.name == PACKAGE)
-                            await send_package(thread, bot.user.id, handout, package)
-                        if card.status == "unfinished":
+                            await send_package(thread, bot.user.id, handout, package, current=current)
+                        if card.status == "unfinished" and current():
                             if parent.id not in rosters:
                                 rosters[parent.id] = [m async for m in parent.guild.fetch_members(limit=None)
                                           if parent.permissions_for(m).view_channel]
-                            _, failed = await enroll_members(thread, rosters[parent.id])
+                            _, failed = await enroll_members(thread, rosters[parent.id], current=current)
                             if failed:
                                 raise RuntimeError(f"{failed} member additions need a retry")
-                        bot.store.finish_delivery(parent.id, entry.identifier, stamp)
-                        self.pending -= 1
+                        if current():
+                            bot.store.finish_delivery(parent.id, entry.identifier, stamp)
+                            self.pending -= 1
                     finally:
                         if package:
                             package.close()
             except (OSError, ValueError, RuntimeError, discord.HTTPException) as exc:
                 errors.append(f"{key[2]} ({type(exc).__name__})")
                 log.warning("Will retry %s: %s", key, exc)
+        async with bot.work:
+            catalog = read_catalog(bot.repo / ".runtime" / CATALOG, bot.first_number)
+            bot.store.retire_moved(anchor.guild.id, bot.archive, catalog, found)
         self.state = "Retrying " + errors[0] if errors else ("Waiting for files to settle" if self.pending else idle_state)
 
     async def run(self):

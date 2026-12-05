@@ -204,6 +204,47 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([call.args[0] for call in self.thread.add_user.await_args_list], self.members)
         self.assertEqual(self.w.pending, 0)
 
+    async def test_category_rename_after_restart_creates_fresh_thread(self):
+        forum = MagicMock(spec=discord.ForumChannel)
+        forum.id, forum.guild = self.parent.id, self.parent.guild
+        forum.guild.filesize_limit = 1024
+        forum.permissions_for.return_value = SimpleNamespace(view_channel=True)
+        self.store.bind(forum.guild.id, "4-event", forum.id)
+        self.bot.get_channel.return_value = forum
+        self.bot.publisher = Publisher(self.bot, self.store, self.repo, self.archive, "4-event")
+        threads = {}
+        async def create_thread(name, **kwargs):
+            thread = MagicMock(spec=discord.Thread)
+            thread.id = 101 + len(threads)
+            thread.parent_id, thread.name = forum.id, name
+            thread.archived = thread.locked = False
+            thread.fetch_members.return_value = []
+            threads[thread.id] = thread
+            return SimpleNamespace(thread=thread)
+        forum.create_thread.side_effect = create_thread
+        self.bot.fetch_channel = AsyncMock(side_effect=threads.__getitem__)
+        (self.folder / "README.md").write_text("Original category: misc")
+        await self.w.scan()
+        await self.w.scan()
+        old_key = ("4-event", "misc", "New")
+        self.store.checkpoint(forum.id, challenge_id(old_key), status="solved", applied="solved")
+        self.folder.parent.rename(self.folder.parent.with_name("renamed"))
+        restarted = ArchiveWatcher(self.bot)
+        await restarted.scan()
+        await restarted.scan()
+        await restarted.scan()
+        self.assertEqual([t.name for t in threads.values()], ["misc - New", "renamed - New"])
+        self.assertIsNone(self.store.card(forum.id, challenge_id(old_key)))
+        self.assertNotIn(challenge_id(old_key), self.store.delivered(forum.id))
+        new = self.store.card(forum.id, challenge_id(("4-event", "renamed", "New")))
+        self.assertEqual((new.message, new.status), (102, "unfinished"))
+        self.assertTrue(self.store.was_retired(forum.id, 101))
+        threads[101].edit.assert_not_awaited()
+        threads[101].delete.assert_not_awaited()
+        refreshed = reconcile(self.repo, self.archive)
+        self.assertIn(old_key, refreshed.entries)
+        self.assertNotIn(old_key, refreshed.device)
+
     async def test_waits_for_missing_handout_and_crawler_lock(self):
         doc = self.folder / "README.md"
         doc.write_text("[Handouts](attachments.tar.gz)")

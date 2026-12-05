@@ -35,6 +35,7 @@ def git(directory, *args):
 @dataclass
 class Refresh:
     entries: dict
+    device: dict
     added: int
     changed: int
     device_only: int
@@ -74,6 +75,6 @@ def reconcile(repo, archive, remote="", branch="main", publish=False, first_numb
                     git(stage, "push", "origin", f"HEAD:refs/heads/{branch}")
                     pushed = True
         atomic_write(runtime / CATALOG, encode(merged))
-        return Refresh(merged, len(merged.keys() - previous.keys()),
+        return Refresh(merged, device, len(merged.keys() - previous.keys()),
                        sum(merged[k] != previous[k] for k in merged.keys() & previous.keys()),
                        device_only, imported, different, pushed)

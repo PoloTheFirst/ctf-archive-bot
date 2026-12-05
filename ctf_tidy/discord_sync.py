@@ -8,7 +8,7 @@ from urllib.parse import unquote
 
 import discord
 
-from .archive import MEDIA
+from .archive import MEDIA, has_challenge_folder
 from .state import STATES
 
 CHANNEL_TYPES = (discord.TextChannel, discord.ForumChannel)
@@ -73,13 +73,13 @@ def card_payload(entry, repo, archive, limit):
     return embed, files
 
 
-async def enroll_members(thread, eligible):
+async def enroll_members(thread, eligible, *, current=lambda: True):
     """Reconcile against Discord so an interrupted refresh can safely resume."""
-    if marked_status(thread.name):
+    if marked_status(thread.name) or not current():
         return 0, 0
     joined = {member.id for member in await thread.fetch_members()}
     missing = [member for member in eligible if member.id not in joined]
-    if not missing:
+    if not missing or not current():
         return 0, 0
     was_archived = thread.archived
     if was_archived:
@@ -87,6 +87,8 @@ async def enroll_members(thread, eligible):
     added = failed = 0
     try:
         for member in missing:
+            if not current():
+                break
             try:
                 await thread.add_user(member)
                 added += 1
@@ -129,7 +131,8 @@ class Publisher:
         # Called only after an interrupted send, before repeating it.
         def matches(msg):
             return (msg.author.id == self.client.user.id and any(
-                e.footer.text == marker(entry) for e in msg.embeds))
+                e.footer.text == marker(entry) for e in msg.embeds) and
+                not self.store.was_retired(parent.id, msg.id))
         if isinstance(parent, discord.TextChannel):
             async for msg in parent.history(limit=None):
                 if matches(msg):
@@ -156,6 +159,8 @@ class Publisher:
             if not isinstance(parent, discord.TextChannel):
                 raise
             msg = await parent.fetch_message(message_id)
+            if not has_challenge_folder(self.archive, entry.key):
+                raise ValueError("Challenge folder moved before thread creation")
             thread = await msg.create_thread(name=title(entry, status))
         if not isinstance(thread, discord.Thread) or thread.parent_id != parent.id:
             raise ValueError("Stored challenge thread belongs to another channel")
@@ -164,6 +169,8 @@ class Publisher:
     async def apply_status(self, parent, entry, status):
         ident = entry.identifier
         async with self.status_lock:
+            if not has_challenge_folder(self.archive, entry.key):
+                raise ValueError("This challenge folder has moved or disappeared. Open /ctf update again.")
             card = self.store.card(parent.id, ident)
             if not card or not card.message:
                 raise ValueError("Run /ctf refresh to publish this challenge first")
@@ -172,11 +179,15 @@ class Publisher:
             wanted = title(entry, status)
             closed = status != "unfinished"
             if thread.name != wanted or thread.archived != closed or thread.locked:
+                if not has_challenge_folder(self.archive, entry.key):
+                    raise ValueError("Challenge folder moved during the status update")
                 await thread.edit(name=wanted, archived=closed, locked=False, reason="Challenge status update")
             self.store.checkpoint(parent.id, ident, applied=status)
         return thread.jump_url
 
     async def publish(self, parent, entry):
+        if not has_challenge_folder(self.archive, entry.key):
+            raise ValueError("Challenge folder has moved or disappeared")
         ident = entry.identifier
         card = self.store.card(parent.id, ident)
         signature = hashlib.sha256(json.dumps(asdict(entry), sort_keys=True).encode()).hexdigest()
@@ -197,6 +208,8 @@ class Publisher:
             embed, files = await asyncio.to_thread(card_payload, entry, self.repo, self.archive,
                                                   parent.guild.filesize_limit)
             try:
+                if not has_challenge_folder(self.archive, entry.key):
+                    raise ValueError("Challenge folder moved during publication")
                 if not card.message:
                     if isinstance(parent, discord.ForumChannel):
                         post = await parent.create_thread(name=title(entry, card.status), embed=embed,
