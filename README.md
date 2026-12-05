@@ -1,0 +1,76 @@
+# CTF Discord Tidy Bot
+
+Run this bot on the workstation that holds your challenge archive. A server manager runs `/ctf refresh` to compare the device folders with GitHub and publish new challenges. Teammates use `/ctf status` to update a challenge from a private Discord form.
+
+## Set up the workstation
+
+Use Linux, Git, Python 3.11 or newer and uv. Clone the repo, then run these commands from its root.
+
+```sh
+uv sync --locked
+cp -n .env.example .env
+chmod 600 .env
+```
+
+In the Discord Developer Portal, create an application with a bot and install it in the competition server with the `bot` and `applications.commands` scopes. Give the bot View Channel, Manage Channels, Send Messages, Create Public Threads, Send Messages in Threads, Manage Threads, Embed Links, Attach Files and Read Message History. The bot uses the standard guild intent. [Discord Developer Portal](https://discord.com/developers/applications)
+
+Set the following values in the local `.env` file. Values are plain text, one assignment per line. Environment variables take precedence.
+
+| Setting | Value |
+| --- | --- |
+| `DISCORD_BOT_TOKEN` | Bot token from the application's Bot page |
+| `DISCORD_COMPETITION_CHANNEL_ID` | Existing text or forum channel for the current competition |
+| `CTF_CURRENT_COMPETITION` | Exact competition folder name assigned to that channel, such as `4-example` |
+| `CTF_ARCHIVE` | Archive directory, default `~/Documents/challenge_archive` |
+| `CTF_GIT_REMOTE` | Name of a Git remote, usually `origin`. Leave empty for local-only operation. |
+| `CTF_PUBLISH_CATALOG` | Default `0` compares with GitHub. Setting `1` also publishes all catalog metadata to that branch on refresh. |
+| `CTF_GIT_BRANCH` | Catalog branch, default `main` |
+
+Choose a remote and branch the workstation can read. Publishing also requires Git push access. A personal installation can use a fork. Run the following from the checkout to preview the local catalog and start the Discord connection.
+
+```sh
+.venv/bin/ctf-tidy catalog --local
+.venv/bin/ctf-tidy run
+```
+
+Keep the bot running and use `/ctf refresh` in the configured server. The configured competition uses its existing channel. Each other competition gets a sibling channel of the same type, in the same category with the same permission overwrites. Text channels get a starter message and public thread per challenge. Forum channels get one post per challenge.
+
+## Update a challenge
+
+Open `/ctf status` and select **competition → category → challenge → status**. Competitions sort by their leading number in descending order, so `12-finals` appears before `4-qualifier`. Each menu has up to 25 choices per page and includes navigation for longer lists. The form shows the current status before you choose a new one. A member can update a competition if they can view its channel and send messages in its threads.
+
+| Selected status | Thread |
+| --- | --- |
+| Unfinished | `category - challenge`, open |
+| Solved live | `✅category - challenge`, archived |
+| Upsolved | `☑️category - challenge`, archived |
+
+Status is a team decision in the form. Selecting Unfinished reopens a solved challenge. The bot stores status, channel bindings and starter message IDs in `.runtime/bot.sqlite3`. Back up this file with the workstation. Keep one bot process per checkout.
+
+## What refresh copies
+
+Use a numbered competition folder, followed by category and challenge. Spaces and Unicode names are supported.
+
+```text
+~/Documents/challenge_archive/
+  12-finals/
+    misc/
+      Radio Puzzle/
+        README.md
+        sample.wav
+        attachments.tar.gz
+```
+
+| Destination | Contents |
+| --- | --- |
+| Workstation `.runtime/catalog.json` and optional shared GitHub `catalog.json` | Competition, category, challenge folder name, prompt SHA-256, and each recognized handout's filename, byte count and SHA-256 |
+| Local checkout under `.runtime/challenges/` | A byte-for-byte copy of each available challenge README under its original folder path |
+| Discord | The challenge prompt, a handout inventory when present, and size-eligible image or audio files explicitly linked from the prompt |
+
+The inventory covers top-level competition packages (`.tar.gz`, `.tgz`, `.zip`, `.tar.xz`, `.tar.bz2`, `.7z`) and supported image or audio files. Packages stay on the archive workstation. Personal scripts, nested working directories, browser captures and writeups are outside the import. A challenge with an empty README still gets a thread. Long prompts use a preview and a Markdown attachment when the prompt fits the guild's upload limit. Linked media share an upload budget equal to that limit.
+
+Refresh reads the configured Git branch into a temporary checkout and merges catalog entries by their full three-part path into `.runtime/catalog.json`. The public repository starts with an empty catalog. To publish the merged catalog, enable `CTF_PUBLISH_CATALOG=1` on the workstation. This makes the names, filenames, sizes and hashes listed above visible to everyone who can read that repository. A changed catalog gets its own commit. The device supplies the current version for challenges it holds. GitHub-only entries can produce a Discord thread with their public metadata. Historical entries remain in the catalog when a source folder goes missing. Renaming a challenge folder creates a new identity. An unavailable archive or failed Git operation stops Discord publication for that refresh. A concurrent Git push can be retried by running refresh again.
+
+The command then creates missing threads and updates changed starter messages. Repeating it keeps the recorded solve status. Interrupted uploads can be retried using the stored message ID or the bot's marker on the starter. A server manager can read the posted, updated, unchanged and failure counts in the private command response.
+
+To reconcile the catalog without posting to Discord, run `.venv/bin/ctf-tidy catalog`. To run the offline tests, use `.venv/bin/python -m unittest discover -s tests -v`.

@@ -1,0 +1,74 @@
+"""Reconcile a workstation checkout with an isolated copy of the GitHub branch."""
+import fcntl
+import os
+import subprocess
+import tempfile
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from .archive import atomic_write, encode, read_catalog, scan
+
+CATALOG = "catalog.json"
+
+
+@contextmanager
+def exclusive(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("Another bot or refresh is using this checkout") from None
+        yield
+
+
+def git(directory, *args):
+    result = subprocess.run(["git", "-C", directory, *args], capture_output=True, text=True,
+                            timeout=120, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    if result.returncode:
+        # Git stderr may include a credential-bearing remote URL.
+        raise RuntimeError(f"Git {args[0]} failed. Check the remote, credentials and branch, then retry.")
+    return result.stdout.strip()
+
+
+@dataclass
+class Refresh:
+    entries: dict
+    added: int
+    changed: int
+    from_remote: int
+    github_changed: bool
+
+
+def reconcile(repo, archive, remote="", branch="main", publish=False):
+    runtime = repo / ".runtime"
+    with exclusive(runtime / "refresh.lock"):
+        previous = read_catalog(runtime / CATALOG)
+        seed = read_catalog(repo / CATALOG)
+        device = scan(archive, runtime / "challenges")
+        merged = previous | seed | device
+        imported = 0
+        pushed = False
+        if remote:
+            url = git(repo, "remote", "get-url", "--", remote)
+            with tempfile.TemporaryDirectory(prefix="upstream-", dir=runtime) as temporary:
+                stage = Path(temporary)
+                git(repo, "clone", "--quiet", "--depth", "1", "--single-branch", "--branch", branch,
+                    "--", url, str(stage))
+                snapshot = stage / CATALOG
+                upstream = read_catalog(snapshot)
+                imported = len(upstream.keys() - device.keys())
+                merged = previous | seed | upstream | device
+                if publish and merged != upstream:
+                    atomic_write(snapshot, encode(merged))
+                    git(stage, "add", "--", CATALOG)
+                    git(stage, "-c", "user.name=CTF Archive Bot", "-c",
+                        "user.email=ctf-archive@users.noreply.github.com", "commit", "-qm",
+                        "Refresh competition challenge catalog", "--", CATALOG)
+                    git(stage, "push", "origin", f"HEAD:refs/heads/{branch}")
+                    pushed = True
+        atomic_write(runtime / CATALOG, encode(merged))
+        return Refresh(merged, len(merged.keys() - previous.keys()),
+                       sum(merged[k] != previous[k] for k in merged.keys() & previous.keys()),
+                       imported, pushed)

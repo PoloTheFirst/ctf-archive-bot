@@ -1,0 +1,120 @@
+import asyncio
+import logging
+from collections import Counter
+
+import discord
+from discord import app_commands
+
+from .archive import competition_order, read_catalog
+from .discord_sync import CHANNEL_TYPES, Publisher
+from .picker import Picker
+from .state import Store
+from .sync import CATALOG, reconcile
+
+log = logging.getLogger(__name__)
+
+
+class Bot(discord.Client):
+    def __init__(self, repo, archive, channel_id, current, remote, branch, publish):
+        intents = discord.Intents.none()
+        intents.guilds = True
+        super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
+        self.repo, self.archive, self.anchor_id = repo, archive, channel_id
+        self.remote, self.branch, self.publish_catalog = remote, branch, publish
+        self.store = Store(repo / ".runtime" / "bot.sqlite3")
+        self.work = asyncio.Lock()
+        self.publisher = Publisher(self, self.store, repo, archive, current)
+        self.tree = app_commands.CommandTree(self)
+        self.tree.on_error = self.report_error
+
+    async def setup_hook(self):
+        anchor = await self.fetch_channel(self.anchor_id)
+        if not isinstance(anchor, CHANNEL_TYPES):
+            raise ValueError("The configured competition channel must be a text or forum channel")
+        self.store.bind(anchor.guild.id, self.publisher.current, anchor.id)
+        group = app_commands.Group(name="ctf", description="Competition challenge archive")
+        group.command(name="refresh", description="Compare the archive with the catalog and publish challenges")(self.refresh)
+        group.command(name="status", description="Choose a competition, category and challenge to update")(self.status)
+        self.tree.add_command(group, guild=anchor.guild)
+        await self.tree.sync(guild=anchor.guild)
+
+    def available(self, interaction):
+        if not isinstance(interaction.user, discord.Member) or not interaction.guild:
+            return {}
+        result = {}
+        for event, ident in self.store.channels(interaction.guild_id).items():
+            channel = interaction.guild.get_channel(ident)
+            if isinstance(channel, CHANNEL_TYPES):
+                permissions = channel.permissions_for(interaction.user)
+                if permissions.view_channel and permissions.send_messages_in_threads:
+                    result[event] = channel
+        return result
+
+    async def status(self, interaction: discord.Interaction):
+        available = self.available(interaction)
+        entries = {k: v for k, v in read_catalog(self.repo / ".runtime" / CATALOG).items() if k[0] in available}
+        if not entries:
+            await interaction.response.send_message("No challenges available. A server manager can run /ctf refresh.",
+                                                    ephemeral=True)
+            return
+        picker = Picker(self, interaction, entries)
+        await interaction.response.send_message(picker.content(), view=picker, ephemeral=True)
+
+    async def refresh(self, interaction: discord.Interaction):
+        if not interaction.user.guild_permissions.manage_guild:
+            await interaction.response.send_message("Manage Server permission is required to refresh.", ephemeral=True)
+            return
+        if self.work.locked():
+            await interaction.response.send_message("An archive update is already running. Try again shortly.",
+                                                    ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        async with self.work:
+            result = await asyncio.to_thread(reconcile, self.repo, self.archive, self.remote, self.branch,
+                                             self.publish_catalog)
+            counts = Counter()
+            failures = []
+            anchor = self.get_channel(self.anchor_id)
+            if not isinstance(anchor, CHANNEL_TYPES) or anchor.guild.id != interaction.guild_id:
+                raise ValueError("Competition channel is unavailable")
+            known = self.store.channels(anchor.guild.id)
+            events = sorted({k[0] for k in result.entries}, key=competition_order)
+            for event in events:
+                try:
+                    parent = await self.publisher.parent(anchor, event, known)
+                except (discord.HTTPException, ValueError) as exc:
+                    failures.append(f"{event} ({type(exc).__name__})")
+                    log.exception("Cannot prepare competition channel %s", event)
+                    continue
+                for key, entry in result.entries.items():
+                    if key[0] != event:
+                        continue
+                    try:
+                        counts[await self.publisher.publish(parent, entry)] += 1
+                    except (discord.HTTPException, OSError, ValueError) as exc:
+                        failures.append(f"{'/'.join(key)} ({type(exc).__name__})")
+                        log.exception("Cannot publish %s", key)
+            location = "GitHub catalog" if self.remote else "Local catalog"
+            message = (f"{location} · {len(result.entries)} challenges, {result.added} added, "
+                       f"{result.changed} changed.\nDiscord · {counts['posted']} posted, "
+                       f"{counts['updated']} updated, {counts['unchanged']} unchanged.")
+            if failures:
+                message += f"\n{len(failures)} failed. Run refresh to retry.\n" + "\n".join(failures[:3])
+            await interaction.edit_original_response(content=message[:1950])
+
+    async def report_error(self, interaction, error):
+        cause = getattr(error, "original", error)
+        log.error("Discord action failed", exc_info=(type(cause), cause, cause.__traceback__))
+        message = "Update incomplete. Check the bot log and retry."
+        if isinstance(cause, (ValueError, RuntimeError)):
+            message = str(cause)[:1500]
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+
+    async def close(self):
+        try:
+            await super().close()
+        finally:
+            self.store.db.close()

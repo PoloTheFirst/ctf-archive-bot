@@ -1,0 +1,196 @@
+import asyncio
+import hashlib
+import io
+import json
+import re
+from dataclasses import asdict
+from urllib.parse import unquote
+
+import discord
+
+from .archive import MEDIA
+from .state import STATES
+
+CHANNEL_TYPES = (discord.TextChannel, discord.ForumChannel)
+
+
+def clip(text, limit):
+    # Discord counts UTF-16 units for text limits.
+    return text.encode("utf-16-le")[:2 * limit].decode("utf-16-le", errors="ignore")
+
+
+def title(entry, status):
+    _, category, name = entry.key
+    return STATES[status][1] + clip(f"{category} - {name}", 98)
+
+
+def marker(entry):
+    return "ctf-archive/" + entry.identifier
+
+
+def card_payload(entry, repo, archive, limit):
+    event, category, name = entry.key
+    doc = repo.joinpath(".runtime", "challenges", *entry.key, "README.md")
+    raw = doc.read_bytes() if doc.is_file() else b""
+    if hashlib.sha256(raw).hexdigest() != entry.prompt_sha256:
+        raw = b""
+    prompt = raw.decode("utf-8", errors="replace").strip()
+    embed = discord.Embed(title=clip(name, 256), description=clip(prompt, 3500) or None)
+    embed.add_field(name="Competition", value=clip(event, 256))
+    embed.add_field(name="Category", value=clip(category, 256))
+    embed.set_footer(text=marker(entry))
+    files = []
+    if prompt != clip(prompt, 3500) and len(raw) <= limit:
+        files.append(discord.File(io.BytesIO(raw), filename="prompt.md"))
+    if entry.handouts:
+        inventory = json.dumps([asdict(x) for x in entry.handouts], ensure_ascii=False, indent=2).encode()
+        if len(inventory) <= limit:
+            files.append(discord.File(io.BytesIO(inventory), filename="handouts.json"))
+        embed.add_field(name="Archived handouts", value=str(len(entry.handouts)))
+    # Only media explicitly linked in the prompt is eligible for direct upload.
+    linked = {unquote(s.removeprefix("./")) for s in re.findall(r"\]\(<?([^)>]+)>?\)", prompt)}
+    remaining = limit - sum(f.fp.getbuffer().nbytes for f in files)
+    for handout in entry.handouts:
+        if handout.name not in linked or handout.size > remaining or len(files) >= 10:
+            continue
+        path = archive.joinpath(*entry.key, handout.name)
+        if path.suffix.lower() not in MEDIA or path.is_symlink() or not path.is_file():
+            continue
+        if path.resolve() != path:
+            continue
+        with path.open("rb") as stream:
+            data = stream.read(handout.size + 1)
+        if len(data) == handout.size and hashlib.sha256(data).hexdigest() == handout.sha256:
+            files.append(discord.File(io.BytesIO(data), filename=handout.name))
+            remaining -= len(data)
+    return embed, files
+
+
+class Publisher:
+    def __init__(self, client, store, repo, archive, current):
+        self.client, self.store = client, store
+        self.repo, self.archive, self.current = repo, archive, current
+
+    async def parent(self, anchor, event, known):
+        guild = anchor.guild
+        if event == self.current:
+            channel = anchor
+        elif event in known:
+            channel = guild.get_channel(known[event]) or await self.client.fetch_channel(known[event])
+        else:
+            tag = "ctf-archive/competition/" + hashlib.sha256(event.encode()).hexdigest()
+            channels = await guild.fetch_channels()
+            channel = discord.utils.find(lambda c: getattr(c, "topic", None) == tag, channels)
+            if channel is None:
+                name = re.sub(r"[^\w-]+", "-", event.casefold()).strip("-")[:90] or "competition"
+                create = guild.create_forum if isinstance(anchor, discord.ForumChannel) else guild.create_text_channel
+                channel = await create(name, category=anchor.category, overwrites=anchor.overwrites,
+                                       topic=tag, reason="CTF archive refresh")
+        if not isinstance(channel, CHANNEL_TYPES) or channel.guild.id != guild.id:
+            raise ValueError("Competition channel is unavailable or has the wrong type")
+        self.store.bind(guild.id, event, channel.id)
+        return channel
+
+    async def recover(self, parent, entry):
+        # Called only after an interrupted send, before repeating it.
+        def matches(msg):
+            return (msg.author.id == self.client.user.id and any(
+                e.footer.text == marker(entry) for e in msg.embeds))
+        if isinstance(parent, discord.TextChannel):
+            async for msg in parent.history(limit=None):
+                if matches(msg):
+                    return msg.id
+        else:
+            async def match_thread(thread):
+                try:
+                    msg = await thread.fetch_message(thread.id)
+                except discord.NotFound:
+                    return None
+                return msg.id if matches(msg) else None
+            for thread in await parent.guild.active_threads():
+                if thread.parent_id == parent.id and await match_thread(thread):
+                    return thread.id
+            async for thread in parent.archived_threads(limit=None):
+                if await match_thread(thread):
+                    return thread.id
+        return None
+
+    async def thread(self, parent, message_id, entry, status):
+        try:
+            thread = await self.client.fetch_channel(message_id)
+        except discord.NotFound:
+            if not isinstance(parent, discord.TextChannel):
+                raise
+            msg = await parent.fetch_message(message_id)
+            thread = await msg.create_thread(name=title(entry, status))
+        if not isinstance(thread, discord.Thread) or thread.parent_id != parent.id:
+            raise ValueError("Stored challenge thread belongs to another channel")
+        return thread
+
+    async def apply_status(self, parent, entry, status):
+        ident = entry.identifier
+        card = self.store.card(parent.id, ident)
+        if not card or not card.message:
+            raise ValueError("Run /ctf refresh to publish this challenge first")
+        self.store.checkpoint(parent.id, ident, status=status)
+        thread = await self.thread(parent, card.message, entry, status)
+        wanted = title(entry, status)
+        closed = status != "unfinished"
+        if thread.name != wanted or thread.archived != closed or thread.locked:
+            await thread.edit(name=wanted, archived=closed, locked=False, reason="Challenge status update")
+        self.store.checkpoint(parent.id, ident, applied=status)
+        return thread.jump_url
+
+    async def publish(self, parent, entry):
+        ident = entry.identifier
+        card = self.store.card(parent.id, ident)
+        signature = hashlib.sha256(json.dumps(asdict(entry), sort_keys=True).encode()).hexdigest()
+        # A device arriving after a catalog-only import should fill in the prompt.
+        if self.repo.joinpath(".runtime", "challenges", *entry.key, "README.md").is_file():
+            signature += "/local"
+        if card and card.signature == signature and card.applied == card.status:
+            return "unchanged"
+        new = not card or not card.signature
+        if not card:
+            self.store.reserve(parent.id, ident)
+        elif not card.message:
+            recovered = await self.recover(parent, entry)
+            if recovered:
+                self.store.checkpoint(parent.id, ident, message=recovered)
+        card = self.store.card(parent.id, ident)
+        if card.signature != signature:
+            embed, files = await asyncio.to_thread(card_payload, entry, self.repo, self.archive,
+                                                  parent.guild.filesize_limit)
+            try:
+                if not card.message:
+                    if isinstance(parent, discord.ForumChannel):
+                        post = await parent.create_thread(name=title(entry, card.status), embed=embed,
+                                                          files=files)
+                        message_id = post.thread.id
+                    else:
+                        msg = await parent.send(embed=embed, files=files)
+                        message_id = msg.id
+                    self.store.checkpoint(parent.id, ident, message=message_id)
+                else:
+                    message_id = card.message
+                    channel = parent
+                    was_archived = False
+                    if isinstance(parent, discord.ForumChannel):
+                        channel = await self.thread(parent, message_id, entry, card.status)
+                        was_archived = channel.archived
+                        if was_archived:
+                            await channel.edit(archived=False)
+                    try:
+                        msg = channel.get_partial_message(message_id)
+                        await msg.edit(embed=embed, attachments=files)
+                    finally:
+                        if was_archived:
+                            await channel.edit(archived=True)
+                await self.thread(parent, message_id, entry, card.status)
+                self.store.checkpoint(parent.id, ident, signature=signature)
+            finally:
+                for file in files:
+                    file.close()
+        if card.status != card.applied:
+            await self.apply_status(parent, entry, card.status)
+        return "posted" if new else "updated"

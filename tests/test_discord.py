@@ -1,0 +1,144 @@
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import discord
+
+from ctf_tidy.archive import Challenge, scan
+from ctf_tidy.discord_sync import Publisher, card_payload, marker, title
+from ctf_tidy.picker import Picker
+from ctf_tidy.state import Store
+
+
+class DiscordTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.store = Store(self.root / "state.sqlite")
+        self.addCleanup(self.store.db.close)
+        self.client = MagicMock(user=SimpleNamespace(id=42))
+        self.client.fetch_channel = AsyncMock()
+        self.p = Publisher(self.client, self.store, self.root, self.root / "archive", "4-current")
+        self.entry = Challenge(("4-current", "misc", "example"), hashlib.sha256(b"").hexdigest(), ())
+        self.parent = MagicMock(spec=discord.TextChannel)
+        self.parent.id = 21
+        self.parent.guild = MagicMock(id=22, filesize_limit=1024)
+        self.thread = MagicMock(spec=discord.Thread)
+        self.thread.id, self.thread.parent_id = 23, 21
+        self.thread.name = title(self.entry, "unfinished")
+        self.thread.archived = self.thread.locked = False
+        self.msg = MagicMock(id=23)
+        self.parent.send = AsyncMock(return_value=self.msg)
+        self.client.fetch_channel.return_value = self.thread
+
+    async def test_repeats_status_and_retry(self):
+        self.assertEqual(await self.p.publish(self.parent, self.entry), "posted")
+        self.assertEqual(await self.p.publish(self.parent, self.entry), "unchanged")
+        self.parent.send.assert_awaited_once()
+        self.thread.edit.side_effect = RuntimeError("simulated outage")
+        with self.assertRaises(RuntimeError):
+            await self.p.apply_status(self.parent, self.entry, "upsolved")
+        self.thread.edit.side_effect = None
+        self.assertEqual(await self.p.publish(self.parent, self.entry), "updated")
+        self.assertTrue(self.thread.edit.await_args.kwargs["archived"])
+        self.assertEqual(self.thread.edit.await_args.kwargs["name"], "☑️misc - example")
+        self.assertEqual(self.store.card(21, self.entry.identifier).applied, "upsolved")
+        self.thread.archived = True
+        self.thread.name = title(self.entry, "upsolved")
+        await self.p.apply_status(self.parent, self.entry, "unfinished")
+        self.assertFalse(self.thread.edit.await_args.kwargs["archived"])
+
+    async def test_text_thread_is_created_from_the_starter(self):
+        missing = discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "not found")
+        self.client.fetch_channel.side_effect = [missing, self.thread]
+        self.parent.fetch_message.return_value = self.msg
+        self.msg.create_thread = AsyncMock(return_value=self.thread)
+        await self.p.publish(self.parent, self.entry)
+        self.msg.create_thread.assert_awaited_once_with(name="misc - example")
+        self.assertEqual(self.store.card(21, self.entry.identifier).message, 23)
+
+    async def test_resume_after_ambiguous_send(self):
+        self.store.reserve(21, self.entry.identifier)
+        self.msg.author.id = 42
+        self.msg.embeds = [discord.Embed().set_footer(text=marker(self.entry))]
+        async def history(**kwargs):
+            yield self.msg
+        self.parent.history = history
+        self.parent.get_partial_message.return_value = MagicMock(edit=AsyncMock())
+        await self.p.publish(self.parent, self.entry)
+        self.parent.send.assert_not_awaited()
+        self.assertEqual(self.store.card(21, self.entry.identifier).message, 23)
+
+    async def test_forum_posts_and_restores_archived_thread_on_edit_failure(self):
+        forum = MagicMock(spec=discord.ForumChannel)
+        forum.id, forum.guild = 21, self.parent.guild
+        forum.create_thread.return_value = SimpleNamespace(thread=self.thread)
+        await self.p.publish(forum, self.entry)
+        forum.create_thread.assert_awaited_once()
+        await self.p.apply_status(forum, self.entry, "solved")
+        self.thread.archived = True
+        self.thread.get_partial_message.return_value = MagicMock(edit=AsyncMock(side_effect=RuntimeError()))
+        changed = Challenge(self.entry.key, "a"*64, ())
+        with self.assertRaises(RuntimeError):
+            await self.p.publish(forum, changed)
+        self.assertTrue(self.thread.edit.await_args.kwargs["archived"])
+        self.assertEqual(self.store.card(21, self.entry.identifier).status, "solved")
+
+    async def test_per_competition_binding_and_channel_creation(self):
+        self.assertEqual(await self.p.parent(self.parent, "4-current", {}), self.parent)
+        guild = self.parent.guild
+        other = MagicMock(spec=discord.TextChannel)
+        other.id, other.guild = 99, guild
+        guild.fetch_channels = AsyncMock(return_value=[])
+        guild.create_text_channel = AsyncMock(return_value=other)
+        await self.p.parent(self.parent, "3-old", {})
+        options = guild.create_text_channel.await_args.kwargs
+        self.assertEqual(options["category"], self.parent.category)
+        self.assertEqual(options["overwrites"], self.parent.overwrites)
+        guild.get_channel.return_value = other
+        await self.p.parent(self.parent, "3-old", self.store.channels(22))
+        guild.create_text_channel.assert_awaited_once()
+
+    async def test_form_pagination_drill_down_and_apply(self):
+        self.store.bind(22, "29-event", 21)
+        bot = MagicMock(store=self.store)
+        from asyncio import Lock
+        bot.work = Lock()
+        bot.available.return_value = {"29-event": self.parent}
+        bot.publisher.apply_status = AsyncMock(return_value="https://discord.com/channels/22/23")
+        interaction = MagicMock(user=SimpleNamespace(id=3), guild=SimpleNamespace(id=22))
+        interaction.response.edit_message = AsyncMock()
+        interaction.response.defer = AsyncMock()
+        interaction.edit_original_response = AsyncMock()
+        entries = {}
+        for i in range(1, 30):
+            key = (f"{i}-event", "category", "challenge")
+            entries[key] = Challenge(key, "a"*64, ())
+        picker = Picker(bot, interaction, entries)
+        select = picker.children[0]
+        self.assertEqual((len(select.options), select.options[0].label), (25, "29-event"))
+        await picker.children[-1].callback(interaction)
+        self.assertEqual(picker.children[0].options[0].label, "4-event")
+        await next(b for b in picker.children if getattr(b, "label", "") == "Previous page").callback(interaction)
+        for choice in [0, 0, 0, 1]:
+            select = picker.children[0]
+            select._values = [str(choice)]
+            await select.callback(interaction)
+        bot.publisher.apply_status.assert_awaited_once_with(self.parent, entries[("29-event","category","challenge")], "solved")
+
+    def test_prompt_inventory_and_linked_media_only(self):
+        folder = self.p.archive.joinpath(*self.entry.key)
+        folder.mkdir(parents=True)
+        (folder / "README.md").write_text("Listen to [sample](sample.wav).")
+        for name in ("sample.wav", "other.jpg", "handout.zip"):
+            (folder / name).write_bytes(b"test")
+        entries = scan(self.p.archive, self.root / ".runtime/challenges")
+        embed, files = card_payload(entries[self.entry.key], self.root, self.p.archive, 10_000)
+        self.assertIn("Listen to", embed.description)
+        self.assertEqual([f.filename for f in files], ["handouts.json","sample.wav"])
+        for f in files:
+            f.close()

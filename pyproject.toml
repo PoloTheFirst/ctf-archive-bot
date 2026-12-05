@@ -1,0 +1,16 @@
+[project]
+name = "ctf-discord-tidy-bot"
+version = "0.1.0"
+description = "A workstation-backed Discord challenge archive and status picker"
+requires-python = ">=3.11"
+dependencies = ["discord.py>=2.5,<3"]
+
+[project.scripts]
+ctf-tidy = "ctf_tidy.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["ctf_tidy"]
