@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 
 
 class Bot(discord.Client):
-    def __init__(self, repo, archive, channel_id, current, remote, branch, publish, first_number=0):
+    def __init__(self, repo, archive, channel_id, current, remote, branch, publish, first_number=4):
         intents = discord.Intents.none()
         intents.guilds = True
         intents.members = True
@@ -128,7 +128,7 @@ class Bot(discord.Client):
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with self.work:
             result = await asyncio.to_thread(reconcile, self.repo, self.archive, self.remote, self.branch,
-                                             self.publish_catalog)
+                                             self.publish_catalog, self.first_number)
             counts = Counter()
             failures = []
             anchor = self.get_channel(self.anchor_id)

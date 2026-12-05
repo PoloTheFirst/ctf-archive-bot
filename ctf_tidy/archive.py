@@ -75,13 +75,15 @@ class Challenge:
         return challenge_id(self.key)
 
 
-def scan(root, copies):
+def events(root, first_number):
+    return [p for p in children(root) if EVENT.match(p.name) and competition_number(p.name) >= first_number]
+
+
+def scan(root, copies, first_number=0):
     if not root.is_dir():
         raise ValueError("Archive directory is unavailable")
     entries = {}
-    for event in children(root):
-        if not EVENT.match(event.name):
-            continue
+    for event in events(root, first_number):
         for category in children(event):
             for folder in children(category):
                 key = tuple(component(p.name) for p in (event, category, folder))

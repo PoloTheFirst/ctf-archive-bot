@@ -1,4 +1,4 @@
-"""Poll the crawler's committed releases; deliver only the configured competition."""
+"""Poll the crawler's committed releases; organize releases across numbered competition folders."""
 import asyncio
 import fcntl
 import hashlib
@@ -13,7 +13,7 @@ from contextlib import contextmanager
 
 import discord
 
-from .archive import Challenge, Handout, atomic_write, challenge_id, children, component, encode, read_catalog
+from .archive import Challenge, Handout, atomic_write, challenge_id, children, component, encode, events, read_catalog
 from .discord_sync import enroll_members
 from .sync import CATALOG, exclusive
 
@@ -57,6 +57,17 @@ def releases(event):
                     key = (event.name, component(category.name), component(folder.name))
                     found[key] = stamp
         return found
+
+
+def discover(archive, first_number):
+    found = {}
+    waiting = []
+    for event in events(archive, first_number):
+        try:
+            found.update(releases(event))
+        except (BlockingIOError, FileNotFoundError):
+            waiting.append(event.name)
+    return found, waiting
 
 
 def open_release(archive, repo, key, expected):
@@ -135,40 +146,49 @@ async def send_package(thread, bot_id, handout, stream):
 class ArchiveWatcher:
     def __init__(self, bot):
         self.bot = bot
-        self.event = bot.archive / component(bot.publisher.current)
         self.state = "Starting"
         self.last_scan = 0
         self.pending = 0
         self.previous = {}
 
     async def scan(self):
-        found = await asyncio.to_thread(releases, self.event)
+        bot = self.bot
+        found, waiting = await asyncio.to_thread(discover, bot.archive, bot.first_number)
         self.last_scan = int(time.time())
         previous, self.previous = self.previous, found
-        bot = self.bot
-        delivered = bot.store.delivered(bot.anchor_id)
+        anchor = bot.get_channel(bot.anchor_id)
+        if anchor is None:
+            raise RuntimeError("Competition channel is unavailable")
+        known = bot.store.channels(anchor.guild.id)
+        known[bot.publisher.current] = anchor.id
+        delivered = {name: bot.store.delivered(channel) for name, channel in known.items()}
+
         ready = []
         self.pending = 0
         for key, stamp in found.items():
             ident = challenge_id(key)
-            if delivered.get(ident) == "baseline":
-                bot.store.finish_delivery(bot.anchor_id, ident, stamp)
-            elif delivered.get(ident) != stamp:
+            prior = delivered.get(key[0], {}).get(ident)
+            if prior == "baseline":
+                bot.store.finish_delivery(known[key[0]], ident, stamp)
+            elif prior != stamp:
                 self.pending += 1
                 if previous.get(key) == stamp:
                     ready.append((key, stamp))
-        self.state = "Waiting for files to settle" if self.pending else "Watching"
+        idle_state = "Waiting for the crawler" if waiting else "Watching"
+        self.state = "Waiting for files to settle" if self.pending else idle_state
         if not ready:
             return
-        parent = bot.get_channel(bot.anchor_id)
-        if parent is None:
-            raise RuntimeError("Competition channel is unavailable")
-        roster = None
+        parents = {bot.publisher.current: anchor}
+        rosters = {}
         errors = []
         for key, stamp in ready:
             self.state = f"Delivering {key[2]}"
             try:
                 async with bot.work:
+                    event = key[0]
+                    if event not in parents:
+                        parents[event] = await bot.publisher.parent(anchor, event, bot.store.channels(anchor.guild.id))
+                    parent = parents[event]
                     entry, package = await asyncio.to_thread(open_release, bot.archive, bot.repo, key, stamp)
                     try:
                         await bot.publisher.publish(parent, entry)
@@ -177,10 +197,10 @@ class ArchiveWatcher:
                         if package:
                             await send_package(thread, bot.user.id, entry.handouts[0], package)
                         if card.status == "unfinished":
-                            if roster is None:
-                                roster = [m async for m in parent.guild.fetch_members(limit=None)
+                            if parent.id not in rosters:
+                                rosters[parent.id] = [m async for m in parent.guild.fetch_members(limit=None)
                                           if parent.permissions_for(m).view_channel]
-                            _, failed = await enroll_members(thread, roster)
+                            _, failed = await enroll_members(thread, rosters[parent.id])
                             if failed:
                                 raise RuntimeError(f"{failed} member additions need a retry")
                         bot.store.finish_delivery(parent.id, entry.identifier, stamp)
@@ -191,7 +211,7 @@ class ArchiveWatcher:
             except (OSError, ValueError, RuntimeError, discord.HTTPException) as exc:
                 errors.append(f"{key[2]} ({type(exc).__name__})")
                 log.warning("Will retry %s: %s", key, exc)
-        self.state = "Retrying " + errors[0] if errors else ("Waiting for files to settle" if self.pending else "Watching")
+        self.state = "Retrying " + errors[0] if errors else ("Waiting for files to settle" if self.pending else idle_state)
 
     async def run(self):
         while True:
@@ -210,5 +230,5 @@ class ArchiveWatcher:
         bot = self.bot
         channel = bot.get_channel(bot.anchor_id)
         return dict(online=bot.online, updated=int(time.time()), watcher=self.state, pending=self.pending,
-                    last_scan=self.last_scan, archive=str(self.event), competition=bot.publisher.current,
+                    last_scan=self.last_scan, archive=str(bot.archive), competition=bot.publisher.current,
                     channel_url=channel.jump_url if channel is not None else None)

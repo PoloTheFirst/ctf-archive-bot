@@ -1,6 +1,6 @@
 # CTF Discord Tidy Bot
 
-Run this bot on the workstation that holds your challenge archive. The bot watches the configured competition and publishes new crawler releases automatically. A server manager can also run `/ctf refresh` to reconcile the catalog with GitHub and recheck memberships. Teammates use `/ctf update` to update a challenge from a private Discord form.
+Run this bot on the workstation that holds your challenge archive. The bot scans numbered folders in `~/Documents/challenge_archive/` from `4-bi0sCTF` onward and organizes new challenges into threads in the corresponding competition channel. A server manager can also run `/ctf refresh` to reconcile the catalog with GitHub and recheck memberships. Teammates use `/ctf update` to update a challenge from a private Discord form.
 
 ## Set up the workstation
 
@@ -21,7 +21,7 @@ Set the following values in the local `.env` file. Values are plain text, one as
 | `DISCORD_BOT_TOKEN` | Bot token from the application's Bot page |
 | `DISCORD_COMPETITION_CHANNEL_ID` | Existing text or forum channel for the current competition |
 | `CTF_CURRENT_COMPETITION` | Exact competition folder name assigned to that channel, such as `4-example` |
-| `CTF_FIRST_COMPETITION_NUMBER` | Earliest numbered competition that receives Discord threads and enrollment. Defaults to `0` (all competitions). |
+| `CTF_FIRST_COMPETITION_NUMBER` | Earliest numbered competition scanned for the catalog, threads and enrollment. Defaults to `4`. |
 | `CTF_ARCHIVE` | Archive directory, default `~/Documents/challenge_archive` |
 | `CTF_GIT_REMOTE` | Name of a Git remote, usually `origin`. Leave empty for local-only operation. |
 | `CTF_PUBLISH_CATALOG` | Default `0` compares with GitHub. Setting `1` also publishes all catalog metadata to that branch on refresh. |
@@ -38,7 +38,7 @@ Keep the bot running on the archive workstation. The configured competition uses
 
 ## Automatic crawler releases
 
-Every 15 seconds the bot checks `CTF_ARCHIVE/CTF_CURRENT_COMPETITION`. It waits for two matching file snapshots and uses the crawler's shared directory lock to avoid reading a release during an update. The final `README.md` identifies a ready challenge. The bot creates or recovers its thread, posts the crawler's original `attachments.tar.gz` inside it when present, and adds members who can view the parent channel while the challenge is unfinished. Other archive competitions remain available to manual refresh.
+Every 15 seconds the bot checks numbered competition folders in `~/Documents/challenge_archive/`, starting at `4-bi0sCTF` by default. It discovers later numbered competitions automatically. It waits for two matching file snapshots and uses the crawler's shared directory lock to avoid reading a release during an update. The final `README.md` identifies a ready challenge. The bot creates or recovers its thread, posts the crawler's original `attachments.tar.gz` inside it when present, and adds members who can view the parent channel while the challenge is unfinished. The configured competition uses its existing channel. Future competitions use their own sibling channels. Earlier competition directories stay outside the scan.
 
 Files that exceed the guild's single-upload limit are sent in numbered parts with the checksum and a reassembly command. Each uploaded part has a digest marker. After a disconnect or laptop restart the watcher rechecks Discord before sending a missing part or adding a member. The install adopts already-published challenges as its baseline and catches up on new releases that arrived while the bot was offline. Automatic delivery updates the workstation catalog locally.
 

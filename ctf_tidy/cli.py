@@ -30,8 +30,11 @@ def main():
     remote = "" if args.local else config.get("CTF_GIT_REMOTE", "")
     branch = config.get("CTF_GIT_BRANCH", "main")
     publish = config.get("CTF_PUBLISH_CATALOG", "0") == "1"
+    first = config.get("CTF_FIRST_COMPETITION_NUMBER", "4")
+    if not first.isdecimal():
+        parser.error("CTF_FIRST_COMPETITION_NUMBER must be a nonnegative integer")
     if args.command == "catalog":
-        r = reconcile(repo, archive, remote, branch, publish)
+        r = reconcile(repo, archive, remote, branch, publish, int(first))
         print(f"Local catalog · {len(r.entries)} challenges, {r.added} added, {r.changed} changed.")
         if remote:
             print(f"Git comparison · {r.device_only} device only, {r.from_remote} upstream only, "
@@ -42,9 +45,6 @@ def main():
     ident = config.get("DISCORD_COMPETITION_CHANNEL_ID", "")
     if not token or not current or not ident.isdecimal():
         parser.error("set DISCORD_BOT_TOKEN, DISCORD_COMPETITION_CHANNEL_ID and CTF_CURRENT_COMPETITION in .env")
-    first = config.get("CTF_FIRST_COMPETITION_NUMBER", "0")
-    if not first.isdecimal():
-        parser.error("CTF_FIRST_COMPETITION_NUMBER must be a nonnegative integer")
     from .bot import Bot
     with exclusive(repo / ".runtime" / "bot.lock"):
         Bot(repo, archive, int(ident), current, remote, branch, publish, int(first)).run(token)

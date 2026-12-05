@@ -33,11 +33,12 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.roster = []
         self.messages = []
         self.uploads = []
-        self.bot = MagicMock(archive=self.archive, repo=self.repo, anchor_id=22, store=self.store,
+        self.bot = MagicMock(archive=self.archive, repo=self.repo, first_number=4, anchor_id=22, store=self.store,
                              user=SimpleNamespace(id=7), work=asyncio.Lock())
         self.bot.publisher.current = "4-event"
         self.parent = self.bot.get_channel.return_value
         self.parent.id = 22
+        self.parent.guild.id = 1
         self.parent.permissions_for.return_value = SimpleNamespace(view_channel=True)
 
         async def members(**kwargs):
@@ -66,6 +67,23 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.thread.fetch_members = AsyncMock(side_effect=lambda: list(self.roster))
         self.thread.add_user = AsyncMock(side_effect=self.roster.append)
         self.w = ArchiveWatcher(self.bot)
+
+    async def test_future_event_discovery_uses_its_own_channel(self):
+        for event in ("3-old", "4-event", "5-later"):
+            folder = self.archive / event / "misc" / "Same"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "README.md").write_text("Sample task")
+        future = MagicMock(id=24, guild=self.parent.guild)
+        async def parent(anchor, event, known):
+            self.store.bind(anchor.guild.id, event, future.id)
+            return future
+        self.bot.publisher.parent = AsyncMock(side_effect=parent)
+        await self.w.scan()
+        self.bot.publisher.publish.assert_not_awaited()
+        await self.w.scan()
+        await self.w.scan()
+        destinations = [(p.id, entry.key[0]) for (p, entry), _ in self.bot.publisher.publish.await_args_list]
+        self.assertEqual(sorted(destinations), [(22, "4-event"), (24, "5-later")])
 
     async def test_crawler_release_uploads_and_retries_without_duplicate_files(self):
         # Pack, then README is the crawler's actual commit order.
@@ -116,7 +134,8 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
     async def test_release_uses_the_normal_discord_thread_creator(self):
         self.parent = MagicMock(spec=discord.TextChannel)
         self.parent.id = 22
-        self.parent.guild = MagicMock(filesize_limit=1000)
+        self.parent.guild.id = 1
+        self.parent.guild = MagicMock(id=1, filesize_limit=1000)
         self.parent.permissions_for.return_value = SimpleNamespace(view_channel=True)
         async def members(**kwargs):
             for m in self.members:
@@ -158,11 +177,11 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         await self.w.scan()
         await self.w.scan()
         self.bot.publisher.publish.assert_not_awaited()
-        fd = os.open(self.w.event, os.O_RDONLY)
+        fd = os.open(self.archive / "4-event", os.O_RDONLY)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             with self.assertRaises(BlockingIOError):
-                releases(self.w.event)
+                releases(self.archive / "4-event")
         finally:
             os.close(fd)
         (self.folder / PACKAGE).write_bytes(b"file")

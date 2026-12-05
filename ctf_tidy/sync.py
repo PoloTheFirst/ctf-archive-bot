@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from .archive import atomic_write, encode, read_catalog, scan
+from .archive import atomic_write, encode, read_catalog, scan, competition_number
 
 CATALOG = "catalog.json"
 
@@ -43,12 +43,15 @@ class Refresh:
     github_changed: bool
 
 
-def reconcile(repo, archive, remote="", branch="main", publish=False):
+def reconcile(repo, archive, remote="", branch="main", publish=False, first_number=0):
+    def eligible(entries):
+        return {k: v for k, v in entries.items() if competition_number(k[0]) >= first_number}
+
     runtime = repo / ".runtime"
     with exclusive(runtime / "refresh.lock"):
-        previous = read_catalog(runtime / CATALOG)
-        seed = read_catalog(repo / CATALOG)
-        device = scan(archive, runtime / "challenges")
+        previous = eligible(read_catalog(runtime / CATALOG))
+        seed = eligible(read_catalog(repo / CATALOG))
+        device = scan(archive, runtime / "challenges", first_number)
         merged = previous | seed | device
         device_only = imported = different = 0
         pushed = False
@@ -59,13 +62,14 @@ def reconcile(repo, archive, remote="", branch="main", publish=False):
                 git(repo, "clone", "--quiet", "--depth", "1", "--single-branch", "--branch", branch,
                     "--", url, str(stage))
                 snapshot = stage / CATALOG
-                upstream = read_catalog(snapshot)
+                historical = read_catalog(snapshot)
+                upstream = eligible(historical)
                 device_only = len(device.keys() - upstream.keys())
                 imported = len(upstream.keys() - device.keys())
                 different = sum(device[k] != upstream[k] for k in device.keys() & upstream.keys())
                 merged = previous | seed | upstream | device
                 if publish and merged != upstream:
-                    atomic_write(snapshot, encode(merged))
+                    atomic_write(snapshot, encode(historical | merged))
                     git(stage, "add", "--", CATALOG)
                     git(stage, "-c", "user.name=CTF Archive Bot", "-c",
                         "user.email=ctf-archive@users.noreply.github.com", "commit", "-qm",
