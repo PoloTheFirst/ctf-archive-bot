@@ -1,15 +1,18 @@
 import asyncio
+import json
 import logging
+import math
 from collections import Counter
 
 import discord
 from discord import app_commands
 
-from .archive import competition_number, competition_order, read_catalog
+from .archive import atomic_write, competition_number, competition_order, read_catalog
 from .discord_sync import CHANNEL_TYPES, Publisher, enroll_members
 from .picker import Picker
 from .state import Store
 from .sync import CATALOG, reconcile
+from .watch import ArchiveWatcher
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +31,9 @@ class Bot(discord.Client):
         self.publisher = Publisher(self, self.store, repo, archive, current)
         self.tree = app_commands.CommandTree(self)
         self.tree.on_error = self.report_error
+        self.online = False
+        self.watcher = ArchiveWatcher(self)
+        self.background = []
 
     async def setup_hook(self):
         anchor = await self.fetch_channel(self.anchor_id)
@@ -37,8 +43,45 @@ class Bot(discord.Client):
         group = app_commands.Group(name="ctf", description="Competition challenge archive")
         group.command(name="refresh", description="Compare the archive with the catalog and publish challenges")(self.refresh)
         group.command(name="status", description="Choose a competition, category and challenge to update")(self.status)
+        group.command(name="botstatus", description="Check the bot connection and automatic archive watcher")(self.botstatus)
         self.tree.add_command(group, guild=anchor.guild)
         await self.tree.sync(guild=anchor.guild)
+        self.background = [asyncio.create_task(self.watcher.run()), asyncio.create_task(self.heartbeat())]
+
+    async def on_ready(self):
+        self.online = True
+
+    async def on_resumed(self):
+        self.online = True
+
+    async def on_disconnect(self):
+        self.online = False
+
+    def write_health(self):
+        raw = json.dumps(self.watcher.snapshot(), ensure_ascii=False).encode()
+        atomic_write(self.repo / ".runtime" / "health.json", raw)
+
+    async def heartbeat(self):
+        while True:
+            try:
+                self.write_health()
+            except OSError:
+                log.exception("Cannot update desktop status")
+            await asyncio.sleep(5)
+
+    async def botstatus(self, interaction: discord.Interaction):
+        watch = self.watcher
+        latency = f" · {round(self.latency * 1000)} ms" if math.isfinite(self.latency) else ""
+        last = f"<t:{watch.last_scan}:R>" if watch.last_scan else "starting up"
+        embed = discord.Embed(title="CTF Archive Bot · Online", colour=discord.Colour.green(),
+                              description=f"Connected to Discord{latency}")
+        embed.add_field(name="Competition", value=self.publisher.current)
+        embed.add_field(name="Archive watcher", value=watch.state[:1024])
+        embed.add_field(name="Pending challenges", value=str(watch.pending))
+        embed.add_field(name="Last archive scan", value=last)
+        if self.user:
+            embed.set_thumbnail(url=self.user.display_avatar.url)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
     def available(self, interaction):
         if not isinstance(interaction.user, discord.Member) or not interaction.guild:
@@ -144,6 +187,14 @@ class Bot(discord.Client):
             await interaction.response.send_message(message, ephemeral=True)
 
     async def close(self):
+        for task in self.background:
+            task.cancel()
+        await asyncio.gather(*self.background, return_exceptions=True)
+        self.online = False
+        try:
+            self.write_health()
+        except OSError:
+            log.exception("Cannot write offline status")
         try:
             await super().close()
         finally:

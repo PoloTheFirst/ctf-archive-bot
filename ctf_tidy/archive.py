@@ -60,6 +60,10 @@ class Handout:
     sha256: str
 
 
+def challenge_id(key):
+    return hashlib.sha256("/".join(key).encode()).hexdigest()
+
+
 @dataclass(frozen=True)
 class Challenge:
     key: Key
@@ -68,7 +72,7 @@ class Challenge:
 
     @property
     def identifier(self):
-        return hashlib.sha256("/".join(self.key).encode()).hexdigest()
+        return challenge_id(self.key)
 
 
 def scan(root, copies):

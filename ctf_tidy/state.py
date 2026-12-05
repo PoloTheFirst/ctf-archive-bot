@@ -29,6 +29,21 @@ class Store:
             );
         """)
 
+        # Seed only the threads published before the watcher was installed.
+        with self.db:
+            if not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='watch_delivery'").fetchone():
+                self.db.execute("CREATE TABLE watch_delivery(parent INTEGER, key TEXT, stamp TEXT, "
+                                "PRIMARY KEY(parent,key))")
+                self.db.execute("INSERT INTO watch_delivery SELECT parent,key,'baseline' FROM cards "
+                                "WHERE signature<>'' AND message IS NOT NULL")
+
+    def delivered(self, parent):
+        return dict(self.db.execute("SELECT key,stamp FROM watch_delivery WHERE parent=?", (parent,)))
+
+    def finish_delivery(self, parent, key, stamp):
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO watch_delivery VALUES(?,?,?)", (parent, key, stamp))
+
     def channels(self, guild):
         return dict(self.db.execute("SELECT event,channel FROM channels WHERE guild=?", (guild,)))
 

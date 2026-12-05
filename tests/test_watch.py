@@ -1,0 +1,194 @@
+import asyncio
+import fcntl
+import io
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import discord
+
+from ctf_tidy.archive import Handout, read_catalog
+from ctf_tidy.discord_sync import Publisher
+from ctf_tidy.state import Store
+from ctf_tidy.watch import ArchiveWatcher, PACKAGE, releases, send_package
+
+
+class WatchTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.repo = self.root / "repo"
+        (self.repo / ".runtime").mkdir(parents=True)
+        self.archive = self.root / "archive"
+        self.folder = self.archive / "4-event" / "misc" / "New"
+        self.folder.mkdir(parents=True)
+        self.db = self.repo / ".runtime/bot.sqlite3"
+        self.store = Store(self.db)
+        self.addCleanup(lambda: self.store.db.close())
+        self.members = [SimpleNamespace(id=7), SimpleNamespace(id=8)]
+        self.roster = []
+        self.messages = []
+        self.uploads = []
+        self.bot = MagicMock(archive=self.archive, repo=self.repo, anchor_id=22, store=self.store,
+                             user=SimpleNamespace(id=7), work=asyncio.Lock())
+        self.bot.publisher.current = "4-event"
+        self.parent = self.bot.get_channel.return_value
+        self.parent.id = 22
+        self.parent.permissions_for.return_value = SimpleNamespace(view_channel=True)
+
+        async def members(**kwargs):
+            for member in self.members:
+                yield member
+
+        self.parent.guild.fetch_members = members
+        self.thread = MagicMock(id=23, archived=False, guild=SimpleNamespace(filesize_limit=1000))
+        self.bot.publisher.thread = AsyncMock(return_value=self.thread)
+
+        async def publish(parent, entry):
+            self.store.reserve(parent.id, entry.identifier)
+            self.store.checkpoint(parent.id, entry.identifier, message=23, signature="posted")
+        self.bot.publisher.publish = AsyncMock(side_effect=publish)
+
+        async def history(**kwargs):
+            for message in self.messages:
+                yield message
+        self.thread.history = history
+
+        async def send(embed, file):
+            self.uploads.append((file.filename, file.fp.read()))
+            self.messages.append(SimpleNamespace(author=self.bot.user, embeds=[embed], attachments=[True]))
+        self.thread.send = AsyncMock(side_effect=send)
+        self.thread.fetch_members = AsyncMock(side_effect=lambda: list(self.roster))
+        self.thread.add_user = AsyncMock(side_effect=self.roster.append)
+        self.w = ArchiveWatcher(self.bot)
+
+    async def test_crawler_release_uploads_and_retries_without_duplicate_files(self):
+        # Pack, then README is the crawler's actual commit order.
+        data = b"official unopened package"
+        (self.folder / PACKAGE).write_bytes(data)
+        (self.folder / "private.txt").write_text("working note")
+        await self.w.scan()
+        self.bot.publisher.publish.assert_not_awaited()
+        (self.folder / "README.md").write_text("[Handouts](attachments.tar.gz)")
+        await self.w.scan()
+        self.bot.publisher.publish.assert_not_awaited()
+        self.thread.add_user.side_effect = [None, discord.Forbidden(
+            SimpleNamespace(status=403, reason="Forbidden"), "retry")]
+        await self.w.scan()
+        self.assertEqual(self.w.pending, 1)
+        self.assertEqual(self.uploads, [(PACKAGE, data)])
+        self.assertEqual(len(read_catalog(self.repo / ".runtime/catalog.json")), 1)
+        self.store.db.close()
+        self.store = Store(self.db)
+        self.bot.store = self.store
+        self.w = ArchiveWatcher(self.bot)
+        self.thread.add_user.side_effect = self.roster.append
+        await self.w.scan()
+        await self.w.scan()
+        self.assertEqual(self.w.pending, 0)
+        self.assertEqual(self.roster, self.members)
+        self.assertEqual(self.uploads, [(PACKAGE, data)])
+        calls = self.bot.publisher.publish.await_count
+        await self.w.scan()
+        self.assertEqual(self.bot.publisher.publish.await_count, calls)
+
+    async def test_release_uses_the_normal_discord_thread_creator(self):
+        self.parent = MagicMock(spec=discord.TextChannel)
+        self.parent.id = 22
+        self.parent.guild = MagicMock(filesize_limit=1000)
+        self.parent.permissions_for.return_value = SimpleNamespace(view_channel=True)
+        async def members(**kwargs):
+            for m in self.members:
+                yield m
+        self.parent.guild.fetch_members = members
+        self.bot.get_channel.return_value = self.parent
+        self.thread = MagicMock(spec=discord.Thread)
+        self.thread.parent_id, self.thread.id = 22, 23
+        self.thread.archived = self.thread.locked = False
+        self.thread.name = "misc - New"
+        self.thread.guild = self.parent.guild
+        async def empty(**kwargs):
+            for msg in []:
+                yield msg
+        self.thread.history = empty
+        self.thread.fetch_members.return_value = []
+        starter = MagicMock(id=23)
+        starter.create_thread = AsyncMock(return_value=self.thread)
+        self.parent.send.return_value = starter
+        self.parent.fetch_message.return_value = starter
+        absent = discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "new starter")
+        self.bot.fetch_channel = AsyncMock(side_effect=[absent, self.thread, self.thread])
+        self.bot.publisher = Publisher(self.bot, self.store, self.repo, self.archive, "4-event")
+        self.w = ArchiveWatcher(self.bot)
+        (self.folder / PACKAGE).write_bytes(b"handout")
+        (self.folder / "README.md").write_text("A new challenge")
+        await self.w.scan()
+        await self.w.scan()
+        await self.w.scan()
+        self.parent.send.assert_awaited_once()
+        starter.create_thread.assert_awaited_once_with(name="misc - New")
+        self.assertEqual(self.thread.send.await_args.kwargs["file"].filename, PACKAGE)
+        self.assertEqual([call.args[0] for call in self.thread.add_user.await_args_list], self.members)
+        self.assertEqual(self.w.pending, 0)
+
+    async def test_waits_for_missing_handout_and_crawler_lock(self):
+        doc = self.folder / "README.md"
+        doc.write_text("[Handouts](attachments.tar.gz)")
+        await self.w.scan()
+        await self.w.scan()
+        self.bot.publisher.publish.assert_not_awaited()
+        fd = os.open(self.w.event, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                releases(self.w.event)
+        finally:
+            os.close(fd)
+        (self.folder / PACKAGE).write_bytes(b"file")
+        await self.w.scan()
+        await self.w.scan()
+        self.assertEqual(self.uploads, [(PACKAGE, b"file")])
+
+    async def test_baseline_and_offline_arrivals(self):
+        from ctf_tidy.archive import Challenge
+        ident = Challenge(("4-event", "misc", "New"), "", ()).identifier
+        self.store.reserve(22, ident)
+        self.store.checkpoint(22, ident, message=33, signature="existing")
+        self.store.db.execute("DROP TABLE watch_delivery")
+        self.store.db.commit()
+        self.store.db.close()
+        self.store = Store(self.db)
+        self.bot.store = self.store
+        (self.folder / "README.md").write_text("already posted")
+        after = self.folder.parent / "Arrived_While_Offline"
+        after.mkdir()
+        (after / "README.md").write_text("new prompt")
+        await self.w.scan()
+        await self.w.scan()
+        self.bot.publisher.publish.assert_awaited_once()
+        self.assertEqual(self.bot.publisher.publish.await_args.args[1].key[-1], after.name)
+        self.assertEqual(self.w.pending, 0)
+
+    async def test_multipart_resume_preserves_archive(self):
+        self.thread.archived = True
+        self.thread.edit = AsyncMock()
+        self.thread.guild.filesize_limit = 3
+        handout = Handout(PACKAGE, 7, "f"*64)
+        stream = io.BytesIO(b"abcdefg")
+        send = self.thread.send.side_effect
+
+        async def interrupt(embed, file):
+            await send(embed, file)
+            raise ConnectionError("simulated lost acknowledgment")
+        self.thread.send.side_effect = interrupt
+        with self.assertRaises(ConnectionError):
+            await send_package(self.thread, 7, handout, stream)
+        self.thread.send.side_effect = send
+        await send_package(self.thread, 7, handout, stream)
+        self.assertEqual([x[1] for x in self.uploads], [b"abc", b"def", b"g"])
+        self.assertEqual([x.kwargs["archived"] for x in self.thread.edit.await_args_list],
+                         [False, True, False, True])

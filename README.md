@@ -1,6 +1,6 @@
 # CTF Discord Tidy Bot
 
-Run this bot on the workstation that holds your challenge archive. A server manager runs `/ctf refresh` to compare the device folders with GitHub and publish new challenges. Teammates use `/ctf status` to update a challenge from a private Discord form.
+Run this bot on the workstation that holds your challenge archive. The bot watches the configured competition and publishes new crawler releases automatically. A server manager can also run `/ctf refresh` to reconcile the catalog with GitHub and recheck memberships. Teammates use `/ctf status` to update a challenge from a private Discord form.
 
 ## Set up the workstation
 
@@ -34,7 +34,25 @@ Choose a remote and branch the workstation can read. Publishing also requires Gi
 .venv/bin/ctf-tidy run
 ```
 
-Keep the bot running and use `/ctf refresh` in the configured server. The configured competition uses its existing channel. Each other competition gets a sibling channel of the same type, in the same category with the same permission overwrites. After publishing, the bot checks each thread against the server roster. It adds missing members who can view the parent channel, including bot accounts, and restores archived threads to their previous state. Repeating refresh picks up new arrivals and retries failed additions. Text channels get a starter message and public thread per challenge. Forum channels get one post per challenge.
+Keep the bot running on the archive workstation. The configured competition uses its existing channel. Each other competition gets a sibling channel of the same type, in the same category with the same permission overwrites. After publishing, the bot checks each thread against the server roster. It adds missing members who can view the parent channel, including bot accounts, and restores archived threads to their previous state. Repeating refresh picks up new arrivals and retries failed additions. Text channels get a starter message and public thread per challenge. Forum channels get one post per challenge.
+
+## Automatic crawler releases
+
+Every 15 seconds the bot checks `CTF_ARCHIVE/CTF_CURRENT_COMPETITION`. It waits for two matching file snapshots and uses the crawler's shared directory lock to avoid reading a release during an update. The final `README.md` identifies a ready challenge. The bot creates or recovers its thread, posts the crawler's original `attachments.tar.gz` inside it when present, and adds every member who can view the parent channel. Other archive competitions remain available to manual refresh.
+
+Files that exceed the guild's single-upload limit are sent in numbered parts with the checksum and a reassembly command. Each uploaded part has a digest marker. After a disconnect or laptop restart the watcher rechecks Discord before sending a missing part or adding a member. The install adopts already-published challenges as its baseline and catches up on new releases that arrived while the bot was offline. Automatic delivery updates the workstation catalog locally.
+
+Run `/ctf botstatus` for a private online check, watcher state, last scan and pending count. The laptop must be awake and connected for the Discord command to respond.
+
+## Laptop application
+
+On a Linux desktop with GTK 4, PyGObject and the bot's systemd user service installed, run:
+
+```sh
+/usr/bin/python3 desktop/install.py --icon /path/to/avatar.png
+```
+
+Open **CTF Archive Bot** from the applications menu. The window shows the Discord connection and archive watcher, opens the competition channel or archive folder, and starts or stops the existing service. Closing the window leaves the service running.
 
 ## Update a challenge
 
@@ -68,7 +86,7 @@ Use a numbered competition folder, followed by category and challenge. Spaces an
 | Local checkout under `.runtime/challenges/` | A byte-for-byte copy of each available challenge README under its original folder path |
 | Discord | The challenge prompt, a handout inventory when present, and size-eligible image or audio files explicitly linked from the prompt |
 
-The inventory covers top-level competition packages (`.tar.gz`, `.tgz`, `.zip`, `.tar.xz`, `.tar.bz2`, `.7z`) and supported image or audio files. Packages stay on the archive workstation. Personal scripts, nested working directories, browser captures and writeups are outside the import. A challenge with an empty README still gets a thread. Long prompts use a preview and a Markdown attachment when the prompt fits the guild's upload limit. Linked media share an upload budget equal to that limit.
+The inventory covers top-level competition packages (`.tar.gz`, `.tgz`, `.zip`, `.tar.xz`, `.tar.bz2`, `.7z`) and supported image or audio files. Manual catalog refresh inventories these packages. The automatic watcher uploads the configured crawler’s official handout bundle into its challenge thread. Personal scripts, nested working directories, browser captures and writeups are outside the import. A challenge with an empty README still gets a thread. Long prompts use a preview and a Markdown attachment when the prompt fits the guild's upload limit. Linked media share an upload budget equal to that limit.
 
 Refresh reads the configured Git branch into a temporary checkout and merges catalog entries by their full three-part path into `.runtime/catalog.json`. The public repository starts with an empty catalog. To publish the merged catalog, enable `CTF_PUBLISH_CATALOG=1` on the workstation. This makes the names, filenames, sizes and hashes listed above visible to everyone who can read that repository. A changed catalog gets its own commit. The device supplies the current version for challenges it holds. GitHub-only entries can produce a Discord thread with their public metadata. Historical entries remain in the catalog when a source folder goes missing. Renaming a challenge folder creates a new identity. An unavailable archive or failed Git operation stops Discord publication for that refresh. A concurrent Git push can be retried by running refresh again.
 
