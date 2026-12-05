@@ -1,6 +1,8 @@
 import sqlite3
 from dataclasses import dataclass
 
+from .archive import EVENT, competition_number
+
 STATES = {"unfinished": ("Unfinished", ""), "solved": ("Solved live", "✅"),
           "upsolved": ("Upsolved", "☑️")}
 
@@ -44,8 +46,10 @@ class Store:
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO watch_delivery VALUES(?,?,?)", (parent, key, stamp))
 
-    def channels(self, guild):
-        return dict(self.db.execute("SELECT event,channel FROM channels WHERE guild=?", (guild,)))
+    def channels(self, guild, first_number=0):
+        rows = self.db.execute("SELECT event,channel FROM channels WHERE guild=?", (guild,))
+        return {event: channel for event, channel in rows
+                if EVENT.match(event) and competition_number(event) >= first_number}
 
     def bind(self, guild, event, channel):
         with self.db:

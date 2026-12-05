@@ -53,7 +53,9 @@ class Bot(discord.Client):
 
     async def on_raw_thread_update(self, payload):
         name = payload.data.get("name", "")
-        if marked_status(name) and payload.parent_id in self.store.channels(payload.guild_id).values():
+        if not marked_status(name):
+            return
+        if payload.parent_id in self.store.channels(payload.guild_id, self.first_number).values():
             key = self.store.tracked_threads(payload.parent_id).get(payload.thread_id)
             await self.thread_status.observe(payload.parent_id, payload.thread_id, name, key)
 
@@ -99,7 +101,7 @@ class Bot(discord.Client):
         if not isinstance(interaction.user, discord.Member) or not interaction.guild:
             return {}
         result = {}
-        for event, ident in self.store.channels(interaction.guild_id).items():
+        for event, ident in self.store.channels(interaction.guild_id, self.first_number).items():
             channel = interaction.guild.get_channel(ident)
             if isinstance(channel, CHANNEL_TYPES):
                 permissions = channel.permissions_for(interaction.user)

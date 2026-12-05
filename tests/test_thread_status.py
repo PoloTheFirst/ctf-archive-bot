@@ -16,7 +16,7 @@ class ThreadStatusTests(unittest.IsolatedAsyncioTestCase):
         self.store = Store(":memory:")
         self.addCleanup(self.store.db.close)
         self.store.bind(1, "4-example", 2)
-        self.bot = SimpleNamespace(store=self.store, fetch_channel=AsyncMock())
+        self.bot = SimpleNamespace(store=self.store, fetch_channel=AsyncMock(), first_number=4)
         self.bot.publisher = Publisher(self.bot, self.store, None, None, "4-example")
         self.sync = self.bot.thread_status = ThreadStatusSync(self.bot)
         self.thread = self.track(2, 3, "example", "misc - Example")
@@ -49,6 +49,17 @@ class ThreadStatusTests(unittest.IsolatedAsyncioTestCase):
         await self.event("✅ Another parent", parent=99)
         self.bot.fetch_channel.assert_not_awaited()
         self.assertEqual(self.store.card(2, "example").status, "upsolved")
+
+    async def test_old_bound_competitions_are_outside_live_and_polled_updates(self):
+        self.store.bind(1, "3-old", 5)
+        old = self.track(5, 7, "prior", "✅ Older competition")
+        await self.event(old.name, parent=5, ident=7)
+        guild = MagicMock(id=1)
+        guild.active_threads = AsyncMock(return_value=[self.thread, old])
+        await self.sync.scan(guild)
+        self.assertEqual(self.store.card(5, "prior").status, "unfinished")
+        guild.get_channel.assert_called_once_with(2)
+        self.bot.fetch_channel.assert_not_awaited()
 
     async def test_old_event_cannot_undo_picker_reopen_or_pending_edit(self):
         self.store.checkpoint(2, "example", status="solved", applied="solved")

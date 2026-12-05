@@ -31,7 +31,8 @@ class ThreadStatusSync:
 
     async def scan(self, guild):
         store = self.bot.store
-        remaining = {parent: store.tracked_threads(parent) for parent in store.channels(guild.id).values()}
+        parents = store.channels(guild.id, self.bot.first_number).values()
+        remaining = {parent: store.tracked_threads(parent) for parent in parents}
 
         async def inspect(thread):
             key = remaining.get(thread.parent_id, {}).pop(thread.id, None)
