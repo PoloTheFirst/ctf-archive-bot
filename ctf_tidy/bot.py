@@ -5,8 +5,8 @@ from collections import Counter
 import discord
 from discord import app_commands
 
-from .archive import competition_order, read_catalog
-from .discord_sync import CHANNEL_TYPES, Publisher
+from .archive import competition_number, competition_order, read_catalog
+from .discord_sync import CHANNEL_TYPES, Publisher, enroll_members
 from .picker import Picker
 from .state import Store
 from .sync import CATALOG, reconcile
@@ -15,11 +15,13 @@ log = logging.getLogger(__name__)
 
 
 class Bot(discord.Client):
-    def __init__(self, repo, archive, channel_id, current, remote, branch, publish):
+    def __init__(self, repo, archive, channel_id, current, remote, branch, publish, first_number=0):
         intents = discord.Intents.none()
         intents.guilds = True
-        super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
+        intents.members = True
+        super().__init__(intents=intents, chunk_guilds_at_startup=False, allowed_mentions=discord.AllowedMentions.none())
         self.repo, self.archive, self.anchor_id = repo, archive, channel_id
+        self.first_number = first_number
         self.remote, self.branch, self.publish_catalog = remote, branch, publish
         self.store = Store(repo / ".runtime" / "bot.sqlite3")
         self.work = asyncio.Lock()
@@ -78,7 +80,9 @@ class Bot(discord.Client):
             if not isinstance(anchor, CHANNEL_TYPES) or anchor.guild.id != interaction.guild_id:
                 raise ValueError("Competition channel is unavailable")
             known = self.store.channels(anchor.guild.id)
-            events = sorted({k[0] for k in result.entries}, key=competition_order)
+            events = sorted({k[0] for k in result.entries
+                             if competition_number(k[0]) >= self.first_number}, key=competition_order)
+            enrollment = []
             for event in events:
                 try:
                     parent = await self.publisher.parent(anchor, event, known)
@@ -91,19 +95,42 @@ class Bot(discord.Client):
                         continue
                     try:
                         counts[await self.publisher.publish(parent, entry)] += 1
+                        card = self.store.card(parent.id, entry.identifier)
+                        enrollment.append((parent, card.message))
                     except (discord.HTTPException, OSError, ValueError) as exc:
                         failures.append(f"{'/'.join(key)} ({type(exc).__name__})")
                         log.exception("Cannot publish %s", key)
+            if enrollment:
+                await interaction.edit_original_response(content=(
+                    f"{len(enrollment)} challenge threads ready. Checking server membership…"))
+                roster = [member async for member in anchor.guild.fetch_members(limit=None)]
+                eligible = {}
+                for parent, thread_id in enrollment:
+                    if parent.id not in eligible:
+                        eligible[parent.id] = [m for m in roster if parent.permissions_for(m).view_channel]
+                    try:
+                        thread = await self.fetch_channel(thread_id)
+                        if not isinstance(thread, discord.Thread) or thread.parent_id != parent.id:
+                            raise ValueError("Challenge thread belongs to another channel")
+                        added, failed = await enroll_members(thread, eligible[parent.id])
+                        counts["joined"] += added
+                        counts["member_errors"] += failed
+                    except (ValueError, discord.HTTPException) as exc:
+                        failures.append(f"Thread enrollment {thread_id} ({type(exc).__name__})")
+                        log.exception("Cannot reconcile thread membership")
             message = (f"Local catalog · {len(result.entries)} challenges, {result.added} added, "
                        f"{result.changed} changed.\nDiscord · {counts['posted']} posted, "
-                       f"{counts['updated']} updated, {counts['unchanged']} unchanged.")
+                       f"{counts['updated']} updated, {counts['unchanged']} unchanged.\n"
+                       f"Membership · {counts['joined']} added, {counts['member_errors']} failed.")
             if self.remote:
                 action = "Catalog pushed." if result.github_changed else "Branch unchanged."
                 message += (f"\nGit comparison · {result.device_only} device only, "
                             f"{result.from_remote} upstream only, {result.different} different. {action}")
             if failures:
                 message += f"\n{len(failures)} failed. Run refresh to retry.\n" + "\n".join(failures[:3])
-            await interaction.edit_original_response(content=message[:1950])
+            log.info("Refresh complete: %s", message)
+            if not interaction.is_expired():
+                await interaction.edit_original_response(content=message[:1950])
 
     async def report_error(self, interaction, error):
         cause = getattr(error, "original", error)

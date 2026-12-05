@@ -21,8 +21,12 @@ def component(value):
     return value
 
 
+def competition_number(name):
+    return int(EVENT.match(name)[1])
+
+
 def competition_order(name):
-    return -int(EVENT.match(name)[1]), name.casefold(), name
+    return -competition_number(name), name.casefold(), name
 
 
 def children(folder):

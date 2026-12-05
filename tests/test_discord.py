@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 
 from ctf_tidy.archive import Challenge, scan
-from ctf_tidy.discord_sync import Publisher, card_payload, marker, title
+from ctf_tidy.discord_sync import Publisher, card_payload, enroll_members, marker, title
 from ctf_tidy.picker import Picker
 from ctf_tidy.state import Store
 
@@ -87,6 +87,19 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             await self.p.publish(forum, changed)
         self.assertTrue(self.thread.edit.await_args.kwargs["archived"])
         self.assertEqual(self.store.card(21, self.entry.identifier).status, "solved")
+
+    async def test_enrollment_backfills_and_preserves_archived_threads(self):
+        members = [SimpleNamespace(id=i) for i in range(3)]
+        self.thread.archived = True
+        self.thread.fetch_members.return_value = members[:1]
+        self.thread.add_user.side_effect = [discord.Forbidden(
+            SimpleNamespace(status=403, reason="Forbidden"), "access changed"), None]
+        self.assertEqual(await enroll_members(self.thread, members), (1, 1))
+        self.assertEqual([c.args[0].id for c in self.thread.add_user.await_args_list], [1, 2])
+        self.assertEqual([c.kwargs["archived"] for c in self.thread.edit.await_args_list], [False, True])
+        self.thread.fetch_members.return_value = members
+        self.assertEqual(await enroll_members(self.thread, members), (0, 0))
+        self.assertEqual(self.thread.edit.await_count, 2)
 
     async def test_per_competition_binding_and_channel_creation(self):
         self.assertEqual(await self.p.parent(self.parent, "4-current", {}), self.parent)

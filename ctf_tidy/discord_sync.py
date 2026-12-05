@@ -66,6 +66,30 @@ def card_payload(entry, repo, archive, limit):
     return embed, files
 
 
+async def enroll_members(thread, eligible):
+    """Reconcile against Discord so an interrupted refresh can safely resume."""
+    joined = {member.id for member in await thread.fetch_members()}
+    missing = [member for member in eligible if member.id not in joined]
+    if not missing:
+        return 0, 0
+    was_archived = thread.archived
+    if was_archived:
+        await thread.edit(archived=False, reason="Update challenge thread membership")
+    added = failed = 0
+    try:
+        for member in missing:
+            try:
+                await thread.add_user(member)
+                added += 1
+            except discord.HTTPException:
+                # Other additions can still succeed if an account left or lost access.
+                failed += 1
+    finally:
+        if was_archived:
+            await thread.edit(archived=True, reason="Restore challenge archive state")
+    return added, failed
+
+
 class Publisher:
     def __init__(self, client, store, repo, archive, current):
         self.client, self.store = client, store

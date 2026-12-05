@@ -42,9 +42,12 @@ def main():
     ident = config.get("DISCORD_COMPETITION_CHANNEL_ID", "")
     if not token or not current or not ident.isdecimal():
         parser.error("set DISCORD_BOT_TOKEN, DISCORD_COMPETITION_CHANNEL_ID and CTF_CURRENT_COMPETITION in .env")
+    first = config.get("CTF_FIRST_COMPETITION_NUMBER", "0")
+    if not first.isdecimal():
+        parser.error("CTF_FIRST_COMPETITION_NUMBER must be a nonnegative integer")
     from .bot import Bot
     with exclusive(repo / ".runtime" / "bot.lock"):
-        Bot(repo, archive, int(ident), current, remote, branch, publish).run(token)
+        Bot(repo, archive, int(ident), current, remote, branch, publish, int(first)).run(token)
 
 
 if __name__ == "__main__":

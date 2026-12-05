@@ -12,7 +12,7 @@ cp -n .env.example .env
 chmod 600 .env
 ```
 
-In the Discord Developer Portal, create an application with a bot and install it in the competition server with the `bot` and `applications.commands` scopes. Give the bot View Channel, Manage Channels, Send Messages, Create Public Threads, Send Messages in Threads, Manage Threads, Embed Links, Attach Files and Read Message History. The bot uses the standard guild intent. [Discord Developer Portal](https://discord.com/developers/applications)
+In the Discord Developer Portal, create an application with a bot and install it in the competition server with the `bot` and `applications.commands` scopes. Give the bot View Channel, Manage Channels, Send Messages, Create Public Threads, Send Messages in Threads, Manage Threads, Embed Links, Attach Files and Read Message History. Enable **Server Members Intent** on the application’s Bot page so refresh can enumerate server members. [Discord Developer Portal](https://discord.com/developers/applications)
 
 Set the following values in the local `.env` file. Values are plain text, one assignment per line. Environment variables take precedence.
 
@@ -21,6 +21,7 @@ Set the following values in the local `.env` file. Values are plain text, one as
 | `DISCORD_BOT_TOKEN` | Bot token from the application's Bot page |
 | `DISCORD_COMPETITION_CHANNEL_ID` | Existing text or forum channel for the current competition |
 | `CTF_CURRENT_COMPETITION` | Exact competition folder name assigned to that channel, such as `4-example` |
+| `CTF_FIRST_COMPETITION_NUMBER` | Earliest numbered competition that receives Discord threads and enrollment. Defaults to `0` (all competitions). |
 | `CTF_ARCHIVE` | Archive directory, default `~/Documents/challenge_archive` |
 | `CTF_GIT_REMOTE` | Name of a Git remote, usually `origin`. Leave empty for local-only operation. |
 | `CTF_PUBLISH_CATALOG` | Default `0` compares with GitHub. Setting `1` also publishes all catalog metadata to that branch on refresh. |
@@ -33,7 +34,7 @@ Choose a remote and branch the workstation can read. Publishing also requires Gi
 .venv/bin/ctf-tidy run
 ```
 
-Keep the bot running and use `/ctf refresh` in the configured server. The configured competition uses its existing channel. Each other competition gets a sibling channel of the same type, in the same category with the same permission overwrites. Text channels get a starter message and public thread per challenge. Forum channels get one post per challenge.
+Keep the bot running and use `/ctf refresh` in the configured server. The configured competition uses its existing channel. Each other competition gets a sibling channel of the same type, in the same category with the same permission overwrites. After publishing, the bot checks each thread against the server roster. It adds missing members who can view the parent channel, including bot accounts, and restores archived threads to their previous state. Repeating refresh picks up new arrivals and retries failed additions. Text channels get a starter message and public thread per challenge. Forum channels get one post per challenge.
 
 ## Update a challenge
 
