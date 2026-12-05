@@ -1,6 +1,6 @@
 # CTF Discord Tidy Bot
 
-Run this bot on the workstation that holds your challenge archive. The bot watches the configured competition and publishes new crawler releases automatically. A server manager can also run `/ctf refresh` to reconcile the catalog with GitHub and recheck memberships. Teammates use `/ctf status` to update a challenge from a private Discord form.
+Run this bot on the workstation that holds your challenge archive. The bot watches the configured competition and publishes new crawler releases automatically. A server manager can also run `/ctf refresh` to reconcile the catalog with GitHub and recheck memberships. Teammates use `/ctf update` to update a challenge from a private Discord form.
 
 ## Set up the workstation
 
@@ -42,7 +42,7 @@ Every 15 seconds the bot checks `CTF_ARCHIVE/CTF_CURRENT_COMPETITION`. It waits 
 
 Files that exceed the guild's single-upload limit are sent in numbered parts with the checksum and a reassembly command. Each uploaded part has a digest marker. After a disconnect or laptop restart the watcher rechecks Discord before sending a missing part or adding a member. The install adopts already-published challenges as its baseline and catches up on new releases that arrived while the bot was offline. Automatic delivery updates the workstation catalog locally.
 
-Run `/ctf botstatus` for a private online check, watcher state, last scan and pending count. The laptop must be awake and connected for the Discord command to respond.
+Run `/ctf status` to privately check the bot’s connection, archive watcher, pending challenges and latest archive and thread status scans. The laptop must be awake and connected for the Discord command to respond.
 
 ## Laptop application
 
@@ -56,7 +56,7 @@ Open **CTF Archive Bot** from the applications menu. The window shows the Discor
 
 ## Update a challenge
 
-Open `/ctf status` and select **competition → category → challenge → status**. Competitions sort by their leading number in descending order, so `12-finals` appears before `4-qualifier`. Each menu has up to 25 choices per page and includes navigation for longer lists. The form shows the current status before you choose a new one. A member can update a competition if they can view its channel and send messages in its threads.
+Open `/ctf update` and select **competition → category → challenge → status**. Competitions sort by their leading number in descending order, so `12-finals` appears before `4-qualifier`. Each menu has up to 25 choices per page and includes navigation for longer lists. The form shows the current status before you choose a new one. A member can update a competition if they can view its channel and send messages in its threads.
 
 | Selected status | Thread |
 | --- | --- |
@@ -64,7 +64,7 @@ Open `/ctf status` and select **competition → category → challenge → statu
 | Solved live | `✅category - challenge`, archived |
 | Upsolved | `☑️category - challenge`, archived |
 
-Teammates can also mark a challenge by adding ✅ (Solved live) or ☑️ (Upsolved) at the start of its Discord thread title. The bot saves the new status when it sees the rename and checks active and archived threads at startup and every five minutes to catch missed edits. The next time you select that challenge in `/ctf status`, the form shows the saved status. A manual mark preserves the thread’s name and archive setting.
+Teammates can also mark a challenge by adding ✅ (Solved live) or ☑️ (Upsolved) at the start of its Discord thread title. The bot saves the new status when it sees the rename and checks active and archived threads at startup and every five minutes to catch missed edits. The next time you select that challenge in `/ctf update`, the form shows the saved status. A manual mark preserves the thread’s name and archive setting.
 
 Both completed statuses stop automatic and manual-refresh enrollment. To reopen a challenge, select **Unfinished** in the form. It becomes eligible for enrollment on the next refresh. The bot stores status, channel bindings and starter message IDs in `.runtime/bot.sqlite3`. Back up this file with the workstation. Keep one bot process per checkout.
 

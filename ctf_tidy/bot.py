@@ -44,8 +44,8 @@ class Bot(discord.Client):
         self.store.bind(anchor.guild.id, self.publisher.current, anchor.id)
         group = app_commands.Group(name="ctf", description="Competition challenge archive")
         group.command(name="refresh", description="Compare the archive with the catalog and publish challenges")(self.refresh)
-        group.command(name="status", description="Choose a competition, category and challenge to update")(self.status)
-        group.command(name="botstatus", description="Check the bot connection and automatic archive watcher")(self.botstatus)
+        group.command(name="status", description="Check the bot connection, archive watcher and latest scans")(self.show_status)
+        group.command(name="update", description="Choose a competition, category and challenge to update")(self.update_challenge)
         self.tree.add_command(group, guild=anchor.guild)
         await self.tree.sync(guild=anchor.guild)
         self.background = [asyncio.create_task(self.watcher.run()), asyncio.create_task(self.heartbeat()),
@@ -79,7 +79,7 @@ class Bot(discord.Client):
                 log.exception("Cannot update desktop status")
             await asyncio.sleep(5)
 
-    async def botstatus(self, interaction: discord.Interaction):
+    async def show_status(self, interaction: discord.Interaction):
         watch = self.watcher
         latency = f" · {round(self.latency * 1000)} ms" if math.isfinite(self.latency) else ""
         last = f"<t:{watch.last_scan}:R>" if watch.last_scan else "starting up"
@@ -107,7 +107,7 @@ class Bot(discord.Client):
                     result[event] = channel
         return result
 
-    async def status(self, interaction: discord.Interaction):
+    async def update_challenge(self, interaction: discord.Interaction):
         available = self.available(interaction)
         entries = {k: v for k, v in read_catalog(self.repo / ".runtime" / CATALOG).items() if k[0] in available}
         if not entries:

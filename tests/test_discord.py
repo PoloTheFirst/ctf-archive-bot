@@ -156,6 +156,31 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         await self.p.parent(self.parent, "3-old", self.store.channels(22))
         guild.create_text_channel.assert_awaited_once()
 
+    async def test_registered_status_shows_health_and_update_opens_picker(self):
+        (self.root / ".runtime").mkdir()
+        async with Bot(self.root, self.root / "archive", 21, "4-current", "", "main", False) as bot:
+            with patch.object(bot, "fetch_channel", return_value=self.parent), patch.object(bot.tree, "sync"):
+                await bot.setup_hook()
+            group = bot.tree.get_command("ctf", guild=self.parent.guild)
+            self.assertEqual({cmd.name for cmd in group.commands}, {"refresh", "status", "update"})
+            interaction = MagicMock(guild=self.parent.guild)
+            send = interaction.response.send_message = AsyncMock()
+            status = group.get_command("status")
+            await status.callback(status.binding, interaction)
+            health = send.await_args.kwargs
+            self.assertTrue(health["ephemeral"])
+            self.assertIn("Online", health["embed"].title)
+            self.assertIn("Archive watcher", {field.name for field in health["embed"].fields})
+
+            entries = {self.entry.key: self.entry}
+            update = group.get_command("update")
+            with patch.object(bot, "available", return_value={"4-current": self.parent}), \
+                    patch("ctf_tidy.bot.read_catalog", return_value=entries):
+                await update.callback(update.binding, interaction)
+            self.assertTrue(send.await_args.kwargs["ephemeral"])
+            self.assertIsInstance(send.await_args.kwargs["view"], Picker)
+            self.assertIn("Choose a competition", send.await_args.args[0])
+
     async def test_form_pagination_drill_down_and_apply(self):
         self.store.bind(22, "29-event", 21)
         bot = MagicMock(store=self.store)
