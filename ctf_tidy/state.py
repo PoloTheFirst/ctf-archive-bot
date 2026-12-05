@@ -57,6 +57,10 @@ class Store:
                               "WHERE parent=? AND key=?", (parent, key)).fetchone()
         return Card(*row) if row else None
 
+    def tracked_threads(self, parent):
+        return dict(self.db.execute("SELECT message,key FROM cards WHERE parent=? AND message IS NOT NULL",
+                                    (parent,)))
+
     def reserve(self, parent, key):
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO cards(parent,key) VALUES(?,?)", (parent, key))

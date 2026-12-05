@@ -8,10 +8,11 @@ import discord
 from discord import app_commands
 
 from .archive import atomic_write, competition_number, competition_order, read_catalog
-from .discord_sync import CHANNEL_TYPES, Publisher, enroll_members
+from .discord_sync import CHANNEL_TYPES, Publisher, enroll_members, marked_status
 from .picker import Picker
 from .state import Store
 from .sync import CATALOG, reconcile
+from .thread_status import ThreadStatusSync
 from .watch import ArchiveWatcher
 
 log = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ class Bot(discord.Client):
         self.tree.on_error = self.report_error
         self.online = False
         self.watcher = ArchiveWatcher(self)
+        self.thread_status = ThreadStatusSync(self)
         self.background = []
 
     async def setup_hook(self):
@@ -46,7 +48,14 @@ class Bot(discord.Client):
         group.command(name="botstatus", description="Check the bot connection and automatic archive watcher")(self.botstatus)
         self.tree.add_command(group, guild=anchor.guild)
         await self.tree.sync(guild=anchor.guild)
-        self.background = [asyncio.create_task(self.watcher.run()), asyncio.create_task(self.heartbeat())]
+        self.background = [asyncio.create_task(self.watcher.run()), asyncio.create_task(self.heartbeat()),
+                           asyncio.create_task(self.thread_status.run(anchor.guild.id))]
+
+    async def on_raw_thread_update(self, payload):
+        name = payload.data.get("name", "")
+        if marked_status(name) and payload.parent_id in self.store.channels(payload.guild_id).values():
+            key = self.store.tracked_threads(payload.parent_id).get(payload.thread_id)
+            await self.thread_status.observe(payload.parent_id, payload.thread_id, name, key)
 
     async def on_ready(self):
         self.online = True
@@ -58,7 +67,8 @@ class Bot(discord.Client):
         self.online = False
 
     def write_health(self):
-        raw = json.dumps(self.watcher.snapshot(), ensure_ascii=False).encode()
+        raw = json.dumps(dict(self.watcher.snapshot(), last_thread_scan=self.thread_status.last_scan),
+                         ensure_ascii=False).encode()
         atomic_write(self.repo / ".runtime" / "health.json", raw)
 
     async def heartbeat(self):
@@ -79,6 +89,8 @@ class Bot(discord.Client):
         embed.add_field(name="Archive watcher", value=watch.state[:1024])
         embed.add_field(name="Pending challenges", value=str(watch.pending))
         embed.add_field(name="Last archive scan", value=last)
+        scanned = self.thread_status.last_scan
+        embed.add_field(name="Last thread status scan", value=f"<t:{scanned}:R>" if scanned else "starting up")
         if self.user:
             embed.set_thumbnail(url=self.user.display_avatar.url)
         await interaction.response.send_message(embed=embed, ephemeral=True)

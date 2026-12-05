@@ -1,0 +1,91 @@
+import asyncio
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import discord
+
+from ctf_tidy.bot import Bot
+from ctf_tidy.discord_sync import Publisher
+from ctf_tidy.state import Store
+from ctf_tidy.thread_status import ThreadStatusSync
+
+
+class ThreadStatusTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.store = Store(":memory:")
+        self.addCleanup(self.store.db.close)
+        self.store.bind(1, "4-example", 2)
+        self.bot = SimpleNamespace(store=self.store, fetch_channel=AsyncMock())
+        self.bot.publisher = Publisher(self.bot, self.store, None, None, "4-example")
+        self.sync = self.bot.thread_status = ThreadStatusSync(self.bot)
+        self.thread = self.track(2, 3, "example", "misc - Example")
+        self.bot.fetch_channel.return_value = self.thread
+
+    def track(self, parent, ident, key, name):
+        self.store.reserve(parent, key)
+        self.store.checkpoint(parent, key, message=ident, applied="unfinished")
+        thread = MagicMock(spec=discord.Thread)
+        thread.id, thread.parent_id, thread.name = ident, parent, name
+        return thread
+
+    async def event(self, name, parent=2, ident=3):
+        payload = SimpleNamespace(guild_id=1, parent_id=parent, thread_id=ident, data={"name": name})
+        await Bot.on_raw_thread_update(self.bot, payload)
+
+    async def test_manual_rename_and_change_of_mark(self):
+        for mark, expected in [("✅", "solved"), ("☑", "upsolved"), ("✅", "solved"), ("☑️", "upsolved")]:
+            self.thread.name = mark + " Friends’ custom title"
+            await self.event(self.thread.name)
+            card = self.store.card(2, "example")
+            self.assertEqual((card.status, card.applied), (expected, expected))
+            self.bot.fetch_channel.reset_mock()
+            await self.event(self.thread.name)
+            self.bot.fetch_channel.assert_not_awaited()
+        self.thread.edit.assert_not_awaited()
+        self.thread.add_user.assert_not_awaited()
+        await self.event("Example with ✅ in the middle")
+        await self.event("✅ Untracked thread", ident=88)
+        await self.event("✅ Another parent", parent=99)
+        self.bot.fetch_channel.assert_not_awaited()
+        self.assertEqual(self.store.card(2, "example").status, "upsolved")
+
+    async def test_old_event_cannot_undo_picker_reopen_or_pending_edit(self):
+        self.store.checkpoint(2, "example", status="solved", applied="solved")
+        async with self.bot.publisher.status_lock:
+            stale = asyncio.create_task(self.event("☑️ Previously renamed"))
+            await asyncio.sleep(0)
+            self.assertFalse(stale.done())
+            self.store.checkpoint(2, "example", status="unfinished", applied="unfinished")
+            self.thread.name = "misc - Example"
+        await stale
+        self.assertEqual(self.store.card(2, "example").status, "unfinished")
+        self.bot.fetch_channel.reset_mock()
+        self.store.checkpoint(2, "example", status="upsolved")
+        await self.event("✅ Old title during a pending picker edit")
+        self.bot.fetch_channel.assert_not_awaited()
+        card = self.store.card(2, "example")
+        self.assertEqual((card.status, card.applied), ("upsolved", "unfinished"))
+
+    async def test_scan_catches_active_and_archived_marks_without_archive_changes(self):
+        self.thread.name = "✅ First"
+        self.store.bind(1, "5-example", 4)
+        archived = self.track(4, 5, "archived", "☑️ Second")
+        missing = self.track(4, 6, "missing", "✅ Missing")
+        unrelated = SimpleNamespace(parent_id=4, id=88, name="☑️ Untracked")
+        async def archived_threads(*, limit):
+            self.assertIsNone(limit)
+            for thread in [unrelated, missing, archived]:
+                yield thread
+        guild = MagicMock(id=1)
+        guild.active_threads = AsyncMock(return_value=[self.thread])
+        guild.get_channel.return_value.archived_threads = archived_threads
+        gone = discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "gone")
+        self.bot.fetch_channel.side_effect = [self.thread, gone, archived]
+        await self.sync.scan(guild)
+        self.assertGreater(self.sync.last_scan, 0)
+        self.assertEqual(self.store.card(2, "example").status, "solved")
+        self.assertEqual(self.store.card(4, "archived").status, "upsolved")
+        self.assertEqual(self.store.card(4, "missing").status, "unfinished")
+        self.assertEqual([call.args[0] for call in self.bot.fetch_channel.await_args_list], [3, 6, 5])
+        archived.edit.assert_not_awaited()

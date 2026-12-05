@@ -12,7 +12,13 @@ from .archive import MEDIA
 from .state import STATES
 
 CHANNEL_TYPES = (discord.TextChannel, discord.ForumChannel)
-DONE_PREFIXES = tuple(prefix.rstrip("\ufe0f") for _, prefix in STATES.values() if prefix)
+
+
+def marked_status(name):
+    for status, (_, mark) in STATES.items():
+        if mark and name.lstrip().startswith(mark.rstrip("\ufe0f")):
+            return status
+    return None
 
 
 def clip(text, limit):
@@ -69,7 +75,7 @@ def card_payload(entry, repo, archive, limit):
 
 async def enroll_members(thread, eligible):
     """Reconcile against Discord so an interrupted refresh can safely resume."""
-    if thread.name.startswith(DONE_PREFIXES):
+    if marked_status(thread.name):
         return 0, 0
     joined = {member.id for member in await thread.fetch_members()}
     missing = [member for member in eligible if member.id not in joined]
@@ -97,6 +103,7 @@ class Publisher:
     def __init__(self, client, store, repo, archive, current):
         self.client, self.store = client, store
         self.repo, self.archive, self.current = repo, archive, current
+        self.status_lock = asyncio.Lock()
 
     async def parent(self, anchor, event, known):
         guild = anchor.guild
@@ -156,16 +163,17 @@ class Publisher:
 
     async def apply_status(self, parent, entry, status):
         ident = entry.identifier
-        card = self.store.card(parent.id, ident)
-        if not card or not card.message:
-            raise ValueError("Run /ctf refresh to publish this challenge first")
-        self.store.checkpoint(parent.id, ident, status=status)
-        thread = await self.thread(parent, card.message, entry, status)
-        wanted = title(entry, status)
-        closed = status != "unfinished"
-        if thread.name != wanted or thread.archived != closed or thread.locked:
-            await thread.edit(name=wanted, archived=closed, locked=False, reason="Challenge status update")
-        self.store.checkpoint(parent.id, ident, applied=status)
+        async with self.status_lock:
+            card = self.store.card(parent.id, ident)
+            if not card or not card.message:
+                raise ValueError("Run /ctf refresh to publish this challenge first")
+            self.store.checkpoint(parent.id, ident, status=status)
+            thread = await self.thread(parent, card.message, entry, status)
+            wanted = title(entry, status)
+            closed = status != "unfinished"
+            if thread.name != wanted or thread.archived != closed or thread.locked:
+                await thread.edit(name=wanted, archived=closed, locked=False, reason="Challenge status update")
+            self.store.checkpoint(parent.id, ident, applied=status)
         return thread.jump_url
 
     async def publish(self, parent, entry):

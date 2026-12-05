@@ -64,7 +64,9 @@ Open `/ctf status` and select **competition → category → challenge → statu
 | Solved live | `✅category - challenge`, archived |
 | Upsolved | `☑️category - challenge`, archived |
 
-Status is a team decision in the form. Both Solved live and Upsolved stop automatic and manual-refresh enrollment. A ✅ or ☑️ at the start of a Discord thread title also skips enrollment. Selecting Unfinished reopens a solved challenge and makes it eligible on the next refresh. The bot stores status, channel bindings and starter message IDs in `.runtime/bot.sqlite3`. Back up this file with the workstation. Keep one bot process per checkout.
+Teammates can also mark a challenge by adding ✅ (Solved live) or ☑️ (Upsolved) at the start of its Discord thread title. The bot saves the new status when it sees the rename and checks active and archived threads at startup and every five minutes to catch missed edits. The next time you select that challenge in `/ctf status`, the form shows the saved status. A manual mark preserves the thread’s name and archive setting.
+
+Both completed statuses stop automatic and manual-refresh enrollment. To reopen a challenge, select **Unfinished** in the form. It becomes eligible for enrollment on the next refresh. The bot stores status, channel bindings and starter message IDs in `.runtime/bot.sqlite3`. Back up this file with the workstation. Keep one bot process per checkout.
 
 ## What refresh copies
 
