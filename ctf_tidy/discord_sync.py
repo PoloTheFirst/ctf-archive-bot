@@ -12,6 +12,7 @@ from .archive import MEDIA
 from .state import STATES
 
 CHANNEL_TYPES = (discord.TextChannel, discord.ForumChannel)
+DONE_PREFIXES = tuple(prefix.rstrip("\ufe0f") for _, prefix in STATES.values() if prefix)
 
 
 def clip(text, limit):
@@ -68,6 +69,8 @@ def card_payload(entry, repo, archive, limit):
 
 async def enroll_members(thread, eligible):
     """Reconcile against Discord so an interrupted refresh can safely resume."""
+    if thread.name.startswith(DONE_PREFIXES):
+        return 0, 0
     joined = {member.id for member in await thread.fetch_members()}
     missing = [member for member in eligible if member.id not in joined]
     if not missing:

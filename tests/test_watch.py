@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 
-from ctf_tidy.archive import Handout, read_catalog
+from ctf_tidy.archive import Handout, challenge_id, read_catalog
 from ctf_tidy.discord_sync import Publisher
 from ctf_tidy.state import Store
 from ctf_tidy.watch import ArchiveWatcher, PACKAGE, releases, send_package
@@ -46,6 +46,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
 
         self.parent.guild.fetch_members = members
         self.thread = MagicMock(id=23, archived=False, guild=SimpleNamespace(filesize_limit=1000))
+        self.thread.name = "misc - New"
         self.bot.publisher.thread = AsyncMock(return_value=self.thread)
 
         async def publish(parent, entry):
@@ -95,6 +96,22 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         calls = self.bot.publisher.publish.await_count
         await self.w.scan()
         self.assertEqual(self.bot.publisher.publish.await_count, calls)
+
+    async def test_updated_done_release_delivers_without_enrollment(self):
+        ident = challenge_id(("4-event", "misc", "New"))
+        self.store.reserve(22, ident)
+        self.parent.guild.fetch_members = MagicMock(side_effect=AssertionError("Unexpected roster lookup"))
+        (self.folder / "README.md").write_text("[Handouts](attachments.tar.gz)")
+        for status in ("solved", "upsolved"):
+            with self.subTest(status=status):
+                self.store.checkpoint(22, ident, message=23, status=status, applied=status)
+                (self.folder / PACKAGE).write_bytes(status.encode())
+                await self.w.scan()
+                await self.w.scan()
+                self.assertEqual(self.w.pending, 0)
+                self.assertEqual(self.uploads[-1], (PACKAGE, status.encode()))
+        self.thread.fetch_members.assert_not_awaited()
+        self.thread.add_user.assert_not_awaited()
 
     async def test_release_uses_the_normal_discord_thread_creator(self):
         self.parent = MagicMock(spec=discord.TextChannel)

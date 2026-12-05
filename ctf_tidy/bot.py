@@ -139,7 +139,8 @@ class Bot(discord.Client):
                     try:
                         counts[await self.publisher.publish(parent, entry)] += 1
                         card = self.store.card(parent.id, entry.identifier)
-                        enrollment.append((parent, card.message))
+                        if card.status == "unfinished":
+                            enrollment.append((parent, card.message))
                     except (discord.HTTPException, OSError, ValueError) as exc:
                         failures.append(f"{'/'.join(key)} ({type(exc).__name__})")
                         log.exception("Cannot publish %s", key)

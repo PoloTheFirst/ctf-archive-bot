@@ -163,7 +163,7 @@ class ArchiveWatcher:
         parent = bot.get_channel(bot.anchor_id)
         if parent is None:
             raise RuntimeError("Competition channel is unavailable")
-        roster = [m async for m in parent.guild.fetch_members(limit=None) if parent.permissions_for(m).view_channel]
+        roster = None
         errors = []
         for key, stamp in ready:
             self.state = f"Delivering {key[2]}"
@@ -176,9 +176,13 @@ class ArchiveWatcher:
                         thread = await bot.publisher.thread(parent, card.message, entry, card.status)
                         if package:
                             await send_package(thread, bot.user.id, entry.handouts[0], package)
-                        _, failed = await enroll_members(thread, roster)
-                        if failed:
-                            raise RuntimeError(f"{failed} member additions need a retry")
+                        if card.status == "unfinished":
+                            if roster is None:
+                                roster = [m async for m in parent.guild.fetch_members(limit=None)
+                                          if parent.permissions_for(m).view_channel]
+                            _, failed = await enroll_members(thread, roster)
+                            if failed:
+                                raise RuntimeError(f"{failed} member additions need a retry")
                         bot.store.finish_delivery(parent.id, entry.identifier, stamp)
                         self.pending -= 1
                     finally:

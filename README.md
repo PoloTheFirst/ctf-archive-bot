@@ -34,11 +34,11 @@ Choose a remote and branch the workstation can read. Publishing also requires Gi
 .venv/bin/ctf-tidy run
 ```
 
-Keep the bot running on the archive workstation. The configured competition uses its existing channel. Each other competition gets a sibling channel of the same type, in the same category with the same permission overwrites. After publishing, the bot checks each thread against the server roster. It adds missing members who can view the parent channel, including bot accounts, and restores archived threads to their previous state. Repeating refresh picks up new arrivals and retries failed additions. Text channels get a starter message and public thread per challenge. Forum channels get one post per challenge.
+Keep the bot running on the archive workstation. The configured competition uses its existing channel. Each other competition gets a sibling channel of the same type, in the same category with the same permission overwrites. After publishing, the bot checks unfinished challenge threads against the server roster. It adds missing members who can view the parent channel, including bot accounts, and restores archived threads to their previous state. Repeating refresh picks up new arrivals and retries failed additions. Text channels get a starter message and public thread per challenge. Forum channels get one post per challenge.
 
 ## Automatic crawler releases
 
-Every 15 seconds the bot checks `CTF_ARCHIVE/CTF_CURRENT_COMPETITION`. It waits for two matching file snapshots and uses the crawler's shared directory lock to avoid reading a release during an update. The final `README.md` identifies a ready challenge. The bot creates or recovers its thread, posts the crawler's original `attachments.tar.gz` inside it when present, and adds every member who can view the parent channel. Other archive competitions remain available to manual refresh.
+Every 15 seconds the bot checks `CTF_ARCHIVE/CTF_CURRENT_COMPETITION`. It waits for two matching file snapshots and uses the crawler's shared directory lock to avoid reading a release during an update. The final `README.md` identifies a ready challenge. The bot creates or recovers its thread, posts the crawler's original `attachments.tar.gz` inside it when present, and adds members who can view the parent channel while the challenge is unfinished. Other archive competitions remain available to manual refresh.
 
 Files that exceed the guild's single-upload limit are sent in numbered parts with the checksum and a reassembly command. Each uploaded part has a digest marker. After a disconnect or laptop restart the watcher rechecks Discord before sending a missing part or adding a member. The install adopts already-published challenges as its baseline and catches up on new releases that arrived while the bot was offline. Automatic delivery updates the workstation catalog locally.
 
@@ -64,7 +64,7 @@ Open `/ctf status` and select **competition → category → challenge → statu
 | Solved live | `✅category - challenge`, archived |
 | Upsolved | `☑️category - challenge`, archived |
 
-Status is a team decision in the form. Selecting Unfinished reopens a solved challenge. The bot stores status, channel bindings and starter message IDs in `.runtime/bot.sqlite3`. Back up this file with the workstation. Keep one bot process per checkout.
+Status is a team decision in the form. Both Solved live and Upsolved stop automatic and manual-refresh enrollment. A ✅ or ☑️ at the start of a Discord thread title also skips enrollment. Selecting Unfinished reopens a solved challenge and makes it eligible on the next refresh. The bot stores status, channel bindings and starter message IDs in `.runtime/bot.sqlite3`. Back up this file with the workstation. Keep one bot process per checkout.
 
 ## What refresh copies
 

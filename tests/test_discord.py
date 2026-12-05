@@ -1,13 +1,15 @@
+import asyncio
 import hashlib
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 
 from ctf_tidy.archive import Challenge, scan
+from ctf_tidy.bot import Bot
 from ctf_tidy.discord_sync import Publisher, card_payload, enroll_members, marker, title
 from ctf_tidy.picker import Picker
 from ctf_tidy.state import Store
@@ -101,6 +103,44 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await enroll_members(self.thread, members), (0, 0))
         self.assertEqual(self.thread.edit.await_count, 2)
 
+    async def test_completion_mark_in_discord_skips_membership(self):
+        for mark in ("✅", "☑️", "☑"):
+            with self.subTest(mark=mark):
+                self.thread.name = mark + "misc - example"
+                self.thread.archived = True
+                self.assertEqual(await enroll_members(self.thread, [SimpleNamespace(id=1)]), (0, 0))
+        self.thread.fetch_members.assert_not_awaited()
+        self.thread.edit.assert_not_awaited()
+        self.thread.add_user.assert_not_awaited()
+
+    async def test_refresh_enrolls_only_unfinished_challenges(self):
+        other = Challenge(("4-current", "misc", "other"), "f"*64, ())
+        for entry, status, thread_id in [(self.entry, "solved", 23), (other, "upsolved", 24)]:
+            self.store.reserve(21, entry.identifier)
+            self.store.checkpoint(21, entry.identifier, message=thread_id, status=status, applied=status)
+        bot = MagicMock(work=asyncio.Lock(), store=self.store, first_number=0, remote="")
+        bot.get_channel.return_value = self.parent
+        bot.publisher.parent = AsyncMock(return_value=self.parent)
+        bot.publisher.publish = AsyncMock(return_value="unchanged")
+        bot.fetch_channel = AsyncMock(return_value=self.thread)
+        interaction = MagicMock(guild_id=22)
+        interaction.response.defer = AsyncMock()
+        interaction.edit_original_response = AsyncMock()
+        interaction.is_expired.return_value = False
+        result = SimpleNamespace(entries={x.key: x for x in (self.entry, other)}, added=0, changed=0)
+        async def roster(**kwargs):
+            yield SimpleNamespace(id=1)
+        self.parent.guild.fetch_members = MagicMock(side_effect=roster)
+        self.thread.fetch_members.return_value = []
+        with patch("ctf_tidy.bot.reconcile", return_value=result):
+            await Bot.refresh(bot, interaction)
+            self.parent.guild.fetch_members.assert_not_called()
+            bot.fetch_channel.assert_not_awaited()
+            await self.p.apply_status(self.parent, self.entry, "unfinished")
+            await Bot.refresh(bot, interaction)
+        bot.fetch_channel.assert_awaited_once_with(23)
+        self.thread.add_user.assert_awaited_once()
+
     async def test_per_competition_binding_and_channel_creation(self):
         self.assertEqual(await self.p.parent(self.parent, "4-current", {}), self.parent)
         guild = self.parent.guild
@@ -119,8 +159,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
     async def test_form_pagination_drill_down_and_apply(self):
         self.store.bind(22, "29-event", 21)
         bot = MagicMock(store=self.store)
-        from asyncio import Lock
-        bot.work = Lock()
+        bot.work = asyncio.Lock()
         bot.available.return_value = {"29-event": self.parent}
         bot.publisher.apply_status = AsyncMock(return_value="https://discord.com/channels/22/23")
         interaction = MagicMock(user=SimpleNamespace(id=3), guild=SimpleNamespace(id=22))
