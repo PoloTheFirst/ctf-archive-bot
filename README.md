@@ -95,3 +95,17 @@ Refresh reads the configured Git branch into a temporary checkout and merges cat
 The command then creates missing threads and updates changed starter messages. Repeating it keeps the recorded solve status. Interrupted uploads can be retried using the stored message ID or the bot's marker on the starter. A server manager can read the posted, updated, unchanged and failure counts in the private command response.
 
 To reconcile the catalog without posting to Discord, run `.venv/bin/ctf-tidy catalog`. To run the offline tests, use `.venv/bin/python -m unittest discover -s tests -v`.
+
+
+## Quick Commands
+
+From the checkout root, verify the locked application locally.
+
+```sh
+uv sync --frozen
+uv run --frozen python -m unittest discover -s tests -v
+```
+
+[Operating procedures](docs/OPERATIONS.md) · [Release checks](docs/maintainers/WORKFLOW.md) · [Current status](docs/STATUS.md)
+
+[Project license](LICENSE) · GPL-3.0-or-later. Governance tools carry separate [license terms](tools/docs/COPYING).

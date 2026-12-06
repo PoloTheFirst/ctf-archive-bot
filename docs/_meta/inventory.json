@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "pinnedRootMarkdown": [],
+  "originals": [
+    {
+      "path": "docs/ARCHITECTURE.md",
+      "originalPath": "docs/ARCHITECTURE.md",
+      "version": "current-source",
+      "category": "reference",
+      "kind": "guide",
+      "frozen": false,
+      "sha256": "24e725b290af3ed4bd085e8a401595248be313281e073bcc94f2313f19ef116e",
+      "note": "Existing document preserved during BCM migration."
+    },
+    {
+      "path": "docs/ATELIER_STATUS.md",
+      "originalPath": "docs/ATELIER_STATUS.md",
+      "version": "current-source",
+      "category": "governance",
+      "kind": "guide",
+      "frozen": false,
+      "sha256": "25a30e29d36e180ff63663060fcac58734d6904f217b59b52a44e908e4e47caf",
+      "note": "Existing document preserved during BCM migration."
+    },
+    {
+      "path": "docs/OPERATIONS.md",
+      "originalPath": "docs/OPERATIONS.md",
+      "version": "current-source",
+      "category": "usage",
+      "kind": "guide",
+      "frozen": false,
+      "sha256": "5a91550e938a46e0bece166209e217f8f55133dc1e3261a8105101cb35d781a3",
+      "note": "Existing document preserved during BCM migration."
+    },
+    {
+      "path": "docs/adr/0001-record-architecture-decisions.md",
+      "originalPath": "docs/adr/0001-record-architecture-decisions.md",
+      "version": "current-source",
+      "category": "reference",
+      "kind": "guide",
+      "frozen": false,
+      "sha256": "f9480aadf12edc4ecf5b91a978db42a2ebb5ca530dc13a31e13b072c35a442b0",
+      "note": "Existing document preserved during BCM migration."
+    }
+  ],
+  "moves": []
+}

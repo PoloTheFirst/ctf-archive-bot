@@ -1,0 +1,17 @@
+{
+  "reviewedOn": "2026-12-06",
+  "timeZone": "Asia/Hong_Kong",
+  "facts": [
+    {
+      "subject": "Current release",
+      "value": "CTF Discord Tidy Bot 1.0.5 adopts the shared release and documentation checks."
+    },
+    {
+      "subject": "Local verification",
+      "value": "30 existing synthetic application tests passed in this checkout. All external package versions in the lockfile were preserved."
+    }
+  ],
+  "nextSteps": [
+    "Review the local release branch before any publication or deployment."
+  ]
+}

@@ -1,0 +1,38 @@
+schema_version: 1
+project:
+  id: "ctf-discord-tidy-bot"
+  name: "CTF Discord Tidy Bot"
+  lifecycle: active
+  github: "PoloTheFirst/ctf-discord-tidy-bot"
+blueprint:
+  archetype: "bots-and-automation"
+  tier: "public-oss"
+  skills: []
+docs:
+  index: README.md
+  include:
+    - "README.md"
+    - "CHANGELOG.md"
+    - ":(glob)docs/*.md"
+    - ":(glob)docs/maintainers/**/*.md"
+    - ":(glob)docs/**/*.md"
+  exclude: []
+drift_rules:
+  - id: core-implementation
+    code:
+      - ":(glob)src/**"
+    docs:
+      - "README.md"
+      - "docs/ARCHITECTURE.md"
+    max_commits: 10
+    max_days: 30
+versions:
+  - id: version-name
+    kind: semver
+    file: version.txt
+  - id: version-code
+    kind: bcm_version_code
+    file: version.txt
+    transform: bcm_version_code
+couplings: []
+links: []

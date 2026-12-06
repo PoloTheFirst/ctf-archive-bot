@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "versions": [
+    {
+      "id": "1.0.1",
+      "versionName": "1.0.1",
+      "versionCode": 1000100,
+      "root": "docs/history/bot/v1.0.1",
+      "documentKey": "bot-1.0.1-code1000100",
+      "documentTrack": "bot",
+      "documentCategories": {
+        "development": "development",
+        "authentication": "authentication",
+        "documentation": "documentation",
+        "policies": "policies",
+        "qa": "qa",
+        "bugfix": "bugfix",
+        "release": "release",
+        "publication": "publication"
+      },
+      "authorable": false,
+      "evidence": "Git tag v1.0.1"
+    },
+    {
+      "id": "1.0.2",
+      "versionName": "1.0.2",
+      "versionCode": 1000200,
+      "root": "docs/history/bot/v1.0.2",
+      "documentKey": "bot-1.0.2-code1000200",
+      "documentTrack": "bot",
+      "documentCategories": {
+        "development": "development",
+        "authentication": "authentication",
+        "documentation": "documentation",
+        "policies": "policies",
+        "qa": "qa",
+        "bugfix": "bugfix",
+        "release": "release",
+        "publication": "publication"
+      },
+      "authorable": false,
+      "evidence": "Git tag v1.0.2"
+    },
+    {
+      "id": "1.0.3",
+      "versionName": "1.0.3",
+      "versionCode": 1000300,
+      "root": "docs/history/bot/v1.0.3",
+      "documentKey": "bot-1.0.3-code1000300",
+      "documentTrack": "bot",
+      "documentCategories": {
+        "development": "development",
+        "authentication": "authentication",
+        "documentation": "documentation",
+        "policies": "policies",
+        "qa": "qa",
+        "bugfix": "bugfix",
+        "release": "release",
+        "publication": "publication"
+      },
+      "authorable": false,
+      "evidence": "Git tag v1.0.3"
+    },
+    {
+      "id": "1.0.4",
+      "versionName": "1.0.4",
+      "versionCode": 1000400,
+      "root": "docs/history/bot/v1.0.4",
+      "documentKey": "bot-1.0.4-code1000400",
+      "documentTrack": "bot",
+      "documentCategories": {
+        "development": "development",
+        "authentication": "authentication",
+        "documentation": "documentation",
+        "policies": "policies",
+        "qa": "qa",
+        "bugfix": "bugfix",
+        "release": "release",
+        "publication": "publication"
+      },
+      "authorable": false,
+      "evidence": "Git tag v1.0.4"
+    },
+    {
+      "id": "1.0.5",
+      "versionName": "1.0.5",
+      "versionCode": 1000500,
+      "root": "docs/history/bot/v1.0.5",
+      "documentKey": "bot-1.0.5-code1000500",
+      "documentTrack": "bot",
+      "documentCategories": {
+        "development": "development",
+        "authentication": "authentication",
+        "documentation": "documentation",
+        "policies": "policies",
+        "qa": "qa",
+        "bugfix": "bugfix",
+        "release": "release",
+        "publication": "publication"
+      },
+      "authorable": true,
+      "evidence": "Configured release identity."
+    }
+  ],
+  "current": "1.0.5"
+}

@@ -1,1 +1,1 @@
-The organizer discovers challenge folders from 4-bi0sCTF onward, routes later events to their own Discord channels, and passes the offline archive and Discord tests.
+1.0.5 adopts BCM governance. 30 application tests passed locally. Review the local branch before publication.
