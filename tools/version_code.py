@@ -62,6 +62,13 @@ def check_changelog(text: str, name: str, code: int) -> list[str]:
     return module.check_changelog(text, name, code)
 
 
+def toml_table(parent, key, rel):
+    table = parent.get(key, {})
+    if not isinstance(table, dict):
+        raise ValueError(f"{rel}: expected {key} to be a TOML table")
+    return table
+
+
 def manifest_versions(read):
     for rel in ("Cargo.toml", "daemon/Cargo.toml", "ui/src-tauri/Cargo.toml", "pyproject.toml"):
         raw = read(rel)
@@ -69,11 +76,21 @@ def manifest_versions(read):
             continue
         data = tomllib.loads(raw)
         if rel.endswith("Cargo.toml"):
-            for section in (data.get("workspace", {}).get("package", {}), data.get("package", {})):
-                if "version" in section and section["version"] != {"workspace": True}:
-                    yield rel, section["version"]
+            workspace = toml_table(data, "workspace", rel)
+            workspace_package = toml_table(workspace, "package", rel)
+            if "version" in workspace_package:
+                yield rel, workspace_package["version"]
+            package = toml_table(data, "package", rel)
+            if "version" in package:
+                value = package["version"]
+                inherited = (isinstance(value, dict) and set(value) == {"workspace"}
+                             and value["workspace"] is True)
+                if not inherited:
+                    yield rel, value
         else:
-            for section in (data.get("project", {}), data.get("tool", {}).get("poetry", {})):
+            project = toml_table(data, "project", rel)
+            poetry = toml_table(toml_table(data, "tool", rel), "poetry", rel)
+            for section in (project, poetry):
                 if "version" in section:
                     yield rel, section["version"]
     for rel in ("package.json", "ui/package.json", "ui/src-tauri/tauri.conf.json"):
