@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "fingerprint": "ca5227f98981edebfac937d646f42b3f395d5bdba01b640c8ced41410e3e2d6a",
+  "fingerprint": "1b58ae94d2809708af3a62cc22f165d10441b1c8b73382308ae86e9402deb7f2",
   "files": [
     {
       "version": "current-source",
@@ -71,8 +71,8 @@
       "note": "Existing document preserved during BCM migration.",
       "path": "docs/ATELIER_STATUS.md",
       "originalPath": "docs/ATELIER_STATUS.md",
-      "sha256": "7d485084b79ef6dcb84c9d1f0bcadf77287e748ded5b085839d020b31a486356",
-      "bytes": 110
+      "sha256": "beecbd4312b443f6d103704809bc03d60fbbebbc3b1be221ef5b2f2b102f516e",
+      "bytes": 142
     },
     {
       "version": "current-source",
