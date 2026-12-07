@@ -2,6 +2,26 @@
   "schemaVersion": 1,
   "versions": [
     {
+      "id": "1.0.0",
+      "versionName": "1.0.0",
+      "versionCode": 1000000,
+      "root": "docs/history/bot/v1.0.0",
+      "documentKey": "bot-1.0.0-code1000000",
+      "documentTrack": "bot",
+      "documentCategories": {
+        "development": "development",
+        "authentication": "authentication",
+        "documentation": "documentation",
+        "policies": "policies",
+        "qa": "qa",
+        "bugfix": "bugfix",
+        "release": "release",
+        "publication": "publication"
+      },
+      "authorable": false,
+      "evidence": "Git tag v1.0.0"
+    },
+    {
       "id": "1.0.1",
       "versionName": "1.0.1",
       "versionCode": 1000100,
