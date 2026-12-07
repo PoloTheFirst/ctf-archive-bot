@@ -111,16 +111,6 @@ Files that exceed the guild's single-upload limit are sent in numbered parts wit
 
 Run `/ctf status` to privately check the bot's connection, archive watcher, pending challenges and latest archive and thread status scans.
 
-## Laptop application
-
-On a Linux desktop with GTK 4, PyGObject and the bot's systemd user service installed, run:
-
-```sh
-/usr/bin/python3 desktop/install.py --icon /path/to/avatar.png
-```
-
-Open **CTF Archive Bot** from the applications menu. The window shows the Discord connection and archive watcher, opens the competition channel or archive folder, and starts or stops the existing service. Closing the window leaves the service running.
-
 ## Thread titles and the picker
 
 `/ctf update` walks **competition → category → challenge** and opens the flag form for the chosen challenge. Competitions sort by their leading number in descending order, so `12-finals` appears before `4-qualifier`. Each menu has up to 25 choices per page and includes navigation for longer lists.
