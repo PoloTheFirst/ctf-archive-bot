@@ -7,13 +7,16 @@ Reviewed 2026-12-08 (Asia/Hong_Kong).
 
 ## Current release
 
-CTF Archive Bot 1.4.0 (code 1040000) lets the admin console bind an event to a channel and replace the broadcast allow-list through the Control API, reports challenge threads and archive-derived challenge categories, and stores both settings in SQLite schema 4.
+CTF Archive Bot 1.4.1 (code 1040100) publishes a package above Discord's upload limit to Cloudflare R2 and announces it with a presigned download button, shares one competition → category → challenge picker across every challenge command, and collapses duplicate challenges in every list; the 1.4.0 channel-management routes and schema 4 are unchanged.
+
+## Download delivery
+
+R2 delivery stays off while CTF_ARCHIVE_BOT_R2_ACCOUNT_ID, _BUCKET, _ACCESS_KEY_ID or _SECRET_ACCESS_KEY is empty; the ready card then names the reason instead of a link and the package stays in .runtime/packages/.
 
 ## Local verification
 
-160 application tests, the version check, the documentation check and the governance audit pass (9 checks, 0 failures); the audit had failed the gitignore hygiene and public leak checks before this release.
+185 application tests, the version check and the documentation check pass; the release gate reads ctf_archive_bot/version.py, so a half-finished bump still fails.
 
 ## Next steps
 
-1. Publish the branch as a pull request, then move the deployment checkout to the merged main and restart the service.
-2. The console's Event channels and Broadcast cards read these routes; release them together.
+1. Verify the download button on the temporary 1.4.1 deployment with real R2 credentials, then tag and push v1.4.1.

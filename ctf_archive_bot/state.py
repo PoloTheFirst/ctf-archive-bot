@@ -239,6 +239,12 @@ class Store:
                               "created_at FROM writeups WHERE id=?", (writeup_id,)).fetchone()
         return Writeup(*row) if row else None
 
+    def pending_writeups(self, challenge):
+        rows = self.db.execute("SELECT id,parent,challenge,author_id,author_name,body,visibility,link,state,folder,"
+                               "created_at FROM writeups WHERE challenge=? AND state='posted' "
+                               "ORDER BY created_at,id", (challenge,)).fetchall()
+        return [Writeup(*row) for row in rows]
+
     def writeup_files(self, writeup_id):
         return self.db.execute("SELECT name,bytes,sha256,stored FROM writeup_files WHERE writeup=? "
                                "ORDER BY name", (writeup_id,)).fetchall()

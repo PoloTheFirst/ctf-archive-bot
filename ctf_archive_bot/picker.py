@@ -1,4 +1,4 @@
-"""Drill-down chooser. Selecting a challenge opens the flag form; status is not a free field."""
+"""Drill-down chooser shared by every command that picks a challenge."""
 import discord
 
 from .archive import competition_order
@@ -10,15 +10,25 @@ PAGE_SIZE = 25
 
 
 class Picker(discord.ui.View):
-    def __init__(self, bot, interaction, entries):
+    """Pick a competition, then a category, then a challenge.
+
+    on_pick receives the selected (event, category, name) key; the default opens
+    the flag form, which is what /ctf update needs.
+    """
+
+    def __init__(self, bot, interaction, entries, on_pick=None, start=()):
         super().__init__(timeout=600)
         self.bot = bot
         self.owner = interaction.user.id
         self.guild = interaction.guild
         self.entries = entries
-        self.path = []
+        self.on_pick = on_pick or self.open_flag_form
+        self.path = list(start)
         self.page = 0
         self.render()
+
+    async def open_flag_form(self, interaction, key):
+        await self.bot.submissions.open_modal(interaction, "/".join(key))
 
     def choices(self):
         depth = len(self.path)
@@ -30,8 +40,8 @@ class Picker(discord.ui.View):
         parts = [discord.utils.escape_markdown(part) for part in self.path]
         if len(self.path) == 3:
             entry = self.entries[tuple(self.path)]
-            channel_id = self.bot.store.channels(self.guild.id)[self.path[0]]
-            card = self.bot.store.card(channel_id, entry.identifier)
+            channel = self.bot.store.channels(self.guild.id).get(self.path[0])
+            card = self.bot.store.card(channel, entry.identifier) if channel else None
             if card:
                 parts.append(f"Current status · {STATES[card.status][0]}")
         label = LABELS[min(len(self.path), len(LABELS) - 1)]
@@ -51,7 +61,7 @@ class Picker(discord.ui.View):
             value = visible[int(select.values[0])]
             if len(self.path) == 2:
                 self.stop()
-                await self.bot.submissions.open_modal(interaction, "/".join(self.path + [value]))
+                await self.on_pick(interaction, tuple(self.path + [value]))
                 return
             self.path.append(value)
             self.page = 0

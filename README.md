@@ -33,8 +33,15 @@ Set the following values in the local `.env` file. Values are plain text, one as
 | `CTF_ARCHIVE_BOT_THREAD_LOG` | `on` or `off`; the default for transcripts in packages |
 | `CTF_ARCHIVE_BOT_THREAD_LOG_LIMIT` | Messages captured per thread, default `5000` |
 | `CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS` | Hours before a package under `.runtime/packages/` is deleted, default `168` |
+| `CTF_ARCHIVE_BOT_R2_ACCOUNT_ID` | Cloudflare account id used to sign R2 requests; empty disables R2 delivery |
+| `CTF_ARCHIVE_BOT_R2_BUCKET` | R2 bucket that receives archive packages, delivered as a presigned link; empty disables R2 delivery |
+| `CTF_ARCHIVE_BOT_R2_ACCESS_KEY_ID` | R2 access key id; empty disables R2 delivery |
+| `CTF_ARCHIVE_BOT_R2_SECRET_ACCESS_KEY` | R2 secret access key; empty disables R2 delivery |
+| `CTF_ARCHIVE_BOT_R2_PREFIX` | Key prefix for uploaded packages, default `packages/` |
 | `CTF_ARCHIVE_BOT_RUNTIME` | Absolute path holding `archive.sqlite3`; default `<checkout>/.runtime`. Point a new checkout at state that already exists instead of letting it rebuild Discord card state. |
 | `CTF_ARCHIVE_BOT_ALLOW_FRESH_STATE` | `1` permits a start where no database exists yet; without it the bot refuses to run and exits 2 |
+
+R2 delivery stays off while the account id, bucket, access key or secret is empty, and packages then stay local.
 
 Choose a remote and branch the workstation can read. Publishing also requires Git push access. A personal installation can use a fork. Run the following from the checkout to preview the local catalog and start the Discord connection.
 
@@ -49,16 +56,16 @@ The `ctf-tidy` console script remains as a deprecated alias and prints a notice.
 
 | Command | Who | Effect |
 | --- | --- | --- |
-| `/ctf submit <challenge>` | thread participant | Opens the flag form and, after confirmation, records the solve and retitles the thread |
-| `/ctf writeup add <challenge>` | thread participant | Posts a Markdown write-up with up to five files for manager review |
-| `/ctf writeup accept <id>` | manager | Copies the write-up into the challenge folder and appends the manifest |
-| `/ctf writeup reject <id>` | manager | Deletes a staged write-up |
-| `/ctf flag show <challenge>` | manager | Reveals the stored flag in an ephemeral message; every reveal is audited |
-| `/ctf flag revert <challenge>` | manager | Returns the challenge to Unfinished and restores its thread title |
-| `/ctf mark <challenge> <state>` | manager | Corrects a status by hand; the change is audited |
+| `/ctf submit` | thread participant | Picks competition → category → challenge, opens the flag form, and after confirmation records the solve and retitles the thread |
+| `/ctf writeup add` | thread participant | Picks a challenge, then posts a Markdown write-up with up to five files for manager review |
+| `/ctf writeup accept [id]` | manager | Picks a challenge and one of its posted write-ups; copies it into the challenge folder and appends the manifest. An id skips the picker |
+| `/ctf writeup reject [id]` | manager | Picks a challenge and one of its posted write-ups, then deletes the staged copy. An id skips the picker |
+| `/ctf flag show` | manager | Picks a challenge and reveals the stored flag in an ephemeral message; every reveal is audited |
+| `/ctf flag revert` | manager | Picks a challenge, returns it to Unfinished and restores its thread title |
+| `/ctf mark <state>` | manager | Picks a challenge and corrects its status by hand; the change is audited |
 | `/ctf pull [preset]` | manager | Opens the pull form or replays a saved preset |
 | `/ctf presets list` / `delete` | manager | Manages saved pull rules |
-| `/ctf download` | manager | Packages the archive as a deterministic tar.gz |
+| `/ctf download` | manager | Packages the archive as a deterministic tar.gz and, above Discord's upload limit, posts a download link |
 | `/ctf alarm set` / `list` / `cancel` | manager | Schedules event reminders |
 | `/ctf queue status` | manager | Lists queued and recent background jobs |
 | `/ctf refresh` / `status` / `update` | manager / anyone | Reconciles the archive, reports health and opens the picker |
@@ -77,7 +84,7 @@ The flag key comes from `CTF_ARCHIVE_BOT_FLAG_KEY` when set; otherwise the bot c
 
 ## Archive packages
 
-`/ctf download` asks for the competition, the scope (unfinished or all) and whether to include thread transcripts. The bot builds the package in the background, reports progress in `/ctf queue status`, and uploads it to the channel when it fits the upload limit. The layout is:
+`/ctf download` asks for the competition, the scope (unfinished, all or one challenge) and whether to include thread transcripts; `One challenge` opens the same competition → category → challenge picker the other commands use. The bot builds the package in the background, reports progress in `/ctf queue status`, and answers with the challenge count and the package size. A package inside Discord's 8 MiB attach limit is attached to the message. A larger package is uploaded to the bucket named by `CTF_ARCHIVE_BOT_R2_BUCKET` and announced with a **Download** button holding a presigned link, so a teammate fetches it from their own machine without the bot's host or a token. The link expires after `CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS` (168 hours by default). With no R2 credentials the card says the link is unavailable and the package stays in `.runtime/packages/`. The layout is:
 
 ```text
 <event_slug>/manifest.json
@@ -137,7 +144,9 @@ Run `/ctf status` to privately check the bot's connection, archive watcher, pend
 
 ## Thread titles and the picker
 
-`/ctf update` walks **competition → category → challenge** and opens the flag form for the chosen challenge. Competitions sort by their leading number in descending order, so `12-finals` appears before `4-qualifier`. Each menu has up to 25 choices per page and includes navigation for longer lists.
+Every command that needs a challenge walks **competition → category → challenge** (`/ctf submit`, `/ctf update`, both write-up reviews, both flag commands, `/ctf mark` and the one-challenge download scope). Competitions sort by their leading number in descending order, so `12-finals` appears before `4-qualifier`. Each menu has up to 25 choices per page and includes navigation for longer lists.
+
+When the same challenge name is filed under two categories in one competition, the picker lists it once: the copy with handouts wins, then the alphabetical category, event and name order. Nothing is deleted from the archive; `python3 tools/duplicates.py` prints every collision without changing a file.
 
 | Status | Thread title |
 | --- | --- |

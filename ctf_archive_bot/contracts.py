@@ -39,8 +39,18 @@ class DownloadConfig(Payload):
     """A console package request; the event channel is resolved by the bot."""
 
     event: str
-    scope: Literal["unfinished", "all"] = "unfinished"
+    scope: Literal["unfinished", "all", "challenge"] = "unfinished"
+    challenge: list[str] | None = Field(default=None, max_length=3)
     include_thread_log: bool = True
+
+    @field_validator("challenge")
+    @classmethod
+    def _challenge_key(cls, value):
+        if value is None:
+            return None
+        if len(value) != 3 or any(not item or "/" in item for item in value):
+            raise ValueError("a challenge key is three plain names")
+        return list(value)
 
 
 class MessageConfig(Payload):

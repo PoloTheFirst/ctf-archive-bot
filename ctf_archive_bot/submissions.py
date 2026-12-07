@@ -226,6 +226,39 @@ class Submissions:
         atomic_write(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode())
 
 
+class WriteupChoice(discord.ui.View):
+    """Pick one posted write-up of a challenge, then accept or reject it."""
+
+    def __init__(self, bot, interaction, key, records, action):
+        super().__init__(timeout=600)
+        self.bot = bot
+        self.owner = interaction.user.id
+        self.key = tuple(key)
+        self.records = list(records)
+        self.action = action
+        select = discord.ui.Select(
+            placeholder="Choose a write-up",
+            options=[discord.SelectOption(label=clip(f"#{record.id} · {record.author_name or 'anonymous'} · "
+                                                     f"{record.visibility}", 100), value=str(index))
+                     for index, record in enumerate(self.records)])
+
+        async def choose(interaction):
+            self.stop()
+            await self.bot.review_writeup(interaction, self.records[int(select.values[0])], self.action)
+
+        select.callback = choose
+        self.add_item(select)
+
+    def content(self):
+        return f"{len(self.records)} write-up(s) waiting for /ctf/{self.key[2]}."
+
+    async def interaction_check(self, interaction):
+        return interaction.user.id == self.owner
+
+    async def on_error(self, interaction, error, item):
+        await self.bot.report_error(interaction, error)
+
+
 class FlagModal(discord.ui.Modal):
     def __init__(self, flow, entry, parent, flag="", note=""):
         super().__init__(title=clip("Submit flag · " + entry.key[2], 45), timeout=900)

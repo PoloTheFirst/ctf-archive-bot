@@ -260,7 +260,27 @@
       },
       "authorable": true,
       "evidence": "Working tree on feat/v1.4.0-channels with the channel-management routes, 160 passing tests and the docs registry refreshed."
+    },
+    {
+      "id": "1.4.1",
+      "versionName": "1.4.1",
+      "versionCode": 1040100,
+      "root": "docs/history/bot/v1.4.1",
+      "documentKey": "bot-1.4.1-code1040100",
+      "documentTrack": "bot",
+      "documentCategories": {
+        "development": "development",
+        "authentication": "authentication",
+        "documentation": "documentation",
+        "policies": "policies",
+        "qa": "qa",
+        "bugfix": "bugfix",
+        "release": "release",
+        "publication": "publication"
+      },
+      "authorable": true,
+      "evidence": "Tag v1.4.1 on main ships the presigned R2 download link, the shared challenge picker and duplicate collapsing on top of the 1.4.0 channel routes."
     }
   ],
-  "current": "1.4.0"
+  "current": "1.4.1"
 }

@@ -393,5 +393,6 @@ def build_package(
         "bytes": destination.stat().st_size,
         "sha256": digest,
         "manifest": manifest,
+        "challenges": len(rows),
         "files": sum(len(challenge["files"]) for challenge in manifest_challenges),
     }

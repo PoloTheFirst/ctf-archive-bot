@@ -15,6 +15,7 @@ from ctf_archive_bot.config import load as load_settings
 from ctf_archive_bot.discord_sync import Publisher, card_payload, enroll_members, marker, title
 from ctf_archive_bot.picker import Picker
 from ctf_archive_bot.state import Store
+from ctf_archive_bot.submissions import WriteupChoice
 
 
 class DiscordTests(unittest.IsolatedAsyncioTestCase):
@@ -188,20 +189,107 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(send.await_args.kwargs["view"], Picker)
             self.assertIn("Choose a competition", send.await_args.args[0])
 
-    async def test_status_picker_filters_pre_upgrade_catalog_and_channels(self):
-        old = Challenge(("3-old", "misc", "earlier"), "a"*64, ())
-        entries = {entry.key: entry for entry in (old, self.entry)}
+    def stub_bot(self):
+        bot = object.__new__(Bot)
+        bot.settings = load_settings(self.root, local=True)
+        bot.archive = self.p.archive
+        bot.first_number = 4
+        bot.store = self.store
+        bot.work = asyncio.Lock()
+        bot.manager = lambda interaction: True
+        bot.available = lambda interaction: {self.entry.key[0]: self.parent}
+        bot.submissions = MagicMock(open_modal=AsyncMock(), reveal=AsyncMock(), revert=AsyncMock())
+        self.write_catalog({self.entry.key: self.entry})
+        return bot
+
+    async def pick(self, picker, interaction):
+        for _ in range(3):
+            select = picker.children[0]
+            select._values = ["0"]
+            await select.callback(interaction)
+
+    def write_catalog(self, entries):
         catalog = self.root / ".runtime/catalog.json"
         catalog.parent.mkdir(exist_ok=True)
         catalog.write_bytes(encode(entries))
-        bot = MagicMock(repo=self.root, archive=self.p.archive, first_number=4,
-                        settings=load_settings(self.root, local=True))
-        bot.available.return_value = {old.key[0]: self.parent, self.entry.key[0]: self.parent}
+        return catalog
+
+    async def test_status_picker_filters_pre_upgrade_catalog_and_channels(self):
+        old = Challenge(("3-old", "misc", "earlier"), "a"*64, ())
+        entries = {entry.key: entry for entry in (old, self.entry)}
+        self.write_catalog(entries)
+        bot = self.stub_bot()
+        bot.available = lambda interaction: {old.key[0]: self.parent, self.entry.key[0]: self.parent}
         interaction = MagicMock()
         interaction.response.send_message = AsyncMock()
         await Bot.update_challenge(bot, interaction)
         picker = interaction.response.send_message.await_args.kwargs["view"]
+        self.assertIsInstance(picker, Picker)
         self.assertEqual(picker.choices(), [self.entry.key[0]])
+
+    async def test_challenge_commands_pick_through_the_picker(self):
+        bot = self.stub_bot()
+        interaction = MagicMock(user=SimpleNamespace(id=3))
+        interaction.response.send_message = AsyncMock()
+        interaction.response.edit_message = AsyncMock()
+        await Bot.submit_flag(bot, interaction)
+        sent = interaction.response.send_message.await_args
+        self.assertTrue(sent.kwargs["ephemeral"])
+        picker = sent.kwargs["view"]
+        self.assertIsInstance(picker, Picker)
+        await self.pick(picker, interaction)
+        bot.submissions.open_modal.assert_awaited_once_with(interaction, "4-current/misc/example")
+
+        await Bot.show_flag(bot, interaction)
+        sent = interaction.response.send_message.await_args
+        self.assertIn("Choose a competition", sent.args[0])
+        await self.pick(sent.kwargs["view"], interaction)
+        bot.submissions.reveal.assert_awaited_once_with(interaction, "4-current/misc/example")
+
+        bot.manager = lambda interaction: False
+        await Bot.show_flag(bot, interaction)
+        sent = interaction.response.send_message.await_args
+        self.assertEqual(sent.args[0], "Manage Server permission is required.")
+        self.assertNotIn("view", sent.kwargs)
+        self.assertEqual(bot.submissions.reveal.await_count, 1)
+
+    async def test_writeup_review_picks_a_pending_record(self):
+        ident = self.store.add_writeup(self.parent.id, self.entry.identifier, 7, "solver", "body", "public", None)
+        bot = self.stub_bot()
+        bot.submissions.accept_writeup = MagicMock(return_value="archive/4-current/misc/example/writeups/writeup-1")
+        interaction = MagicMock(user=SimpleNamespace(id=3))
+        interaction.response.send_message = AsyncMock()
+        interaction.response.edit_message = AsyncMock()
+        interaction.response.defer = AsyncMock()
+        interaction.followup.send = AsyncMock()
+
+        await Bot.accept_writeup(bot, interaction)
+        picker = interaction.response.send_message.await_args.kwargs["view"]
+        self.assertIsInstance(picker, Picker)
+        await self.pick(picker, interaction)
+
+        choice = interaction.response.send_message.await_args.kwargs["view"]
+        self.assertIsInstance(choice, WriteupChoice)
+        select = choice.children[0]
+        select._values = ["0"]
+        await select.callback(interaction)
+        interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+        bot.submissions.accept_writeup.assert_called_once_with(ident, interaction.user.id)
+        self.assertIn("archived under", interaction.followup.send.await_args.args[0])
+
+        bot.manager = lambda interaction: False
+        await Bot.reject_writeup(bot, interaction)
+        sent = interaction.response.send_message.await_args
+        self.assertEqual(sent.args[0], "Manage Server permission is required.")
+        self.assertNotIn("view", sent.kwargs)
+
+        bot.manager = lambda interaction: True
+        self.store.settle_writeup(ident, "accepted", None, 3)
+        await Bot.reject_writeup(bot, interaction)
+        await self.pick(interaction.response.send_message.await_args.kwargs["view"], interaction)
+        sent = interaction.response.send_message.await_args
+        self.assertEqual(sent.args[0], "No posted write-ups are waiting for example.")
+        self.assertNotIn("view", sent.kwargs)
 
     async def test_disappearing_folder_rejects_an_open_picker_and_stale_publication(self):
         await self.p.publish(self.parent, self.entry)
