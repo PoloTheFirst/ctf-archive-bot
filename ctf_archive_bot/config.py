@@ -47,6 +47,7 @@ class Settings:
     thread_log: bool
     thread_log_limit: int
     features: frozenset
+    package_ttl_hours: int = 168
 
     @property
     def runtime(self):
@@ -104,6 +105,7 @@ def load(repo, local=False):
         thread_log=_value(raw, "CTF_ARCHIVE_BOT_THREAD_LOG", "on").lower() in TRUTHY,
         thread_log_limit=_integer(raw, "CTF_ARCHIVE_BOT_THREAD_LOG_LIMIT", 5000, minimum=1),
         features=selected,
+        package_ttl_hours=_integer(raw, "CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS", 168, minimum=1),
     )
 
 

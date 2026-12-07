@@ -366,6 +366,12 @@ class Bot(discord.Client):
         self.store.audit(interaction.user.id, "status.mark", entry.identifier, state)
         await interaction.followup.send(f"Marked {STATES[state][0]}. [Open the thread]({link})", ephemeral=True)
 
+    async def sync_now(self):
+        """Run one reconcile pass in a worker thread and return its summary."""
+        async with self.work:
+            return await asyncio.to_thread(reconcile, self.repo, self.archive, self.remote, self.branch,
+                                           self.publish_catalog, self.first_number)
+
     async def refresh(self, interaction: discord.Interaction):
         if not interaction.user.guild_permissions.manage_guild:
             await interaction.response.send_message("Manage Server permission is required to refresh.", ephemeral=True)

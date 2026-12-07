@@ -32,14 +32,6 @@ class PullConfig(Payload):
         return list(dict.fromkeys(value))
 
 
-class DownloadConfig(Payload):
-    event: str
-    categories: list[str] = Field(default_factory=list, max_length=100)
-    include_thread_log: bool = True
-    thread: int | None = None
-    scope: Literal["event", "challenge"] = "event"
-
-
 class AlarmConfig(Payload):
     name: str = Field(min_length=1, max_length=120)
     start_at: int = Field(gt=0)
@@ -69,6 +61,9 @@ class AlarmConfig(Payload):
         return value
 
 
-class PresetRule(Payload):
-    name: str = Field(min_length=1, max_length=80)
-    pull: PullConfig
+class AlarmUpdate(Payload):
+    """Partial alarm update; only the fields present in the body change."""
+
+    end_at: int | None = Field(default=None, gt=0)
+    sync_event: bool | None = None
+    auto_crawl: bool | None = None

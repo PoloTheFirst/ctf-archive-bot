@@ -67,7 +67,7 @@ class PullQueue:
 
     async def resume(self):
         for job in reversed(self.bot.store.recent_jobs(50)):
-            if job.kind != "pull" or job.state not in {"queued", "running"}:
+            if job.kind not in {"pull", "crawl"} or job.state not in {"queued", "running"}:
                 continue
             try:
                 plan = PullPlan.from_json(job.config)
@@ -79,9 +79,9 @@ class PullQueue:
             await self.items.put((job.id, plan))
             log.info("Resumed pull job %s", job.id)
 
-    async def enqueue(self, plan, actor):
+    async def enqueue(self, plan, actor, kind="pull"):
         job_id = uuid.uuid4().hex[:12]
-        self.bot.store.create_job(job_id, "pull", plan.guild, plan.channel, actor, plan.to_json())
+        self.bot.store.create_job(job_id, kind, plan.guild, plan.channel, actor, plan.to_json())
         self.bot.store.update_job(job_id, total=len(plan.entries))
         await self.items.put((job_id, plan))
         return job_id

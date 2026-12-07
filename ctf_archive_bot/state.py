@@ -92,6 +92,8 @@ class Job:
     created_at: int
     started_at: int | None
     finished_at: int | None
+    artifact_sha256: str | None = None
+    artifact_bytes: int | None = None
 
 
 class Store:
@@ -301,12 +303,14 @@ class Store:
 
     def job(self, job_id):
         row = self.db.execute("SELECT id,kind,guild,channel,requested_by,config,state,progress,total,error,"
-                              "artifact,created_at,started_at,finished_at FROM archive_jobs WHERE id=?",
+                              "artifact,created_at,started_at,finished_at,artifact_sha256,artifact_bytes "
+                               "FROM archive_jobs WHERE id=?",
                               (job_id,)).fetchone()
         return Job(*row) if row else None
 
     def update_job(self, job_id, **fields):
-        allowed = {"state", "progress", "total", "error", "artifact", "started_at", "finished_at"}
+        allowed = {"state", "progress", "total", "error", "artifact", "artifact_sha256",
+                   "artifact_bytes", "started_at", "finished_at"}
         if fields.keys() - allowed:
             raise ValueError("Unknown job field")
         updates = ", ".join(f"{name}=?" for name in fields)
@@ -315,6 +319,7 @@ class Store:
 
     def recent_jobs(self, limit=20):
         rows = self.db.execute("SELECT id,kind,guild,channel,requested_by,config,state,progress,total,error,"
-                               "artifact,created_at,started_at,finished_at FROM archive_jobs "
+                               "artifact,created_at,started_at,finished_at,artifact_sha256,artifact_bytes "
+                               "FROM archive_jobs "
                                "ORDER BY created_at DESC LIMIT ?", (limit,))
         return [Job(*row) for row in rows]
