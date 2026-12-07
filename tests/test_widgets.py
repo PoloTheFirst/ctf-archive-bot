@@ -1,0 +1,111 @@
+"""Every interactive View and Modal must build against the installed discord.py.
+
+A missing attribute such as discord.ui.StringSelect raises only when a member
+enters the command, so each widget is constructed here with the smallest fakes.
+"""
+import pathlib
+import re
+import unittest
+from types import SimpleNamespace
+
+import discord
+
+from ctf_archive_bot import alarms, downloads, picker, pull, submissions
+
+KEY = ("4-bi0sCTF", "android", "Blinds")
+
+
+def entry():
+    return SimpleNamespace(key=KEY, identifier="id-blinds")
+
+
+def interaction():
+    guild = SimpleNamespace(id=8)
+    channel = SimpleNamespace(id=9)
+    return SimpleNamespace(user=SimpleNamespace(id=7), guild=guild, guild_id=guild.id,
+                           channel=channel, channel_id=channel.id)
+
+
+def flow():
+    return SimpleNamespace(bot=SimpleNamespace())
+
+
+class DiscordAttributeTests(unittest.TestCase):
+    def test_every_referenced_discord_attribute_exists(self):
+        root = pathlib.Path(__file__).resolve().parent.parent / "ctf_archive_bot"
+        missing = set()
+        for path in sorted(root.rglob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            for match in re.finditer(r"\bdiscord(?:\.ui)?\.[A-Za-z_][A-Za-z0-9_]*", text):
+                target = discord
+                for part in match.group(0).split(".")[1:]:
+                    if not hasattr(target, part):
+                        missing.add(f"{path.name}: {match.group(0)}")
+                        break
+                    target = getattr(target, part)
+        self.assertEqual(missing, set())
+
+
+class WidgetBuildTests(unittest.TestCase):
+    def test_flag_modal(self):
+        modal = submissions.FlagModal(flow(), entry(), SimpleNamespace(id=1))
+        self.assertEqual(len(modal.to_dict()["components"]), 2)
+
+    def test_writeup_modal(self):
+        modal = submissions.WriteupModal(flow(), entry(), SimpleNamespace(id=1))
+        components = modal.to_dict()["components"]
+        self.assertEqual(len(components), 4)
+        visibility = components[2]["component"]
+        self.assertEqual(visibility["type"], discord.ComponentType.string_select.value)
+        self.assertEqual([option["value"] for option in visibility["options"]], ["public", "managers"])
+
+    def test_review_view(self):
+        view = submissions.ReviewView(flow(), entry(), SimpleNamespace(id=1), "flag{test}", "")
+        self.assertEqual(len(view.children), 3)
+
+    def test_writeup_choice(self):
+        records = [SimpleNamespace(id=4, author_name="Polo", visibility="public")]
+        view = submissions.WriteupChoice(SimpleNamespace(), interaction(), KEY, records, "accept")
+        self.assertEqual(len(view.children), 1)
+
+    def test_download_form(self):
+        bot = SimpleNamespace(publisher=SimpleNamespace(current="4-bi0sCTF"))
+        view = downloads.DownloadForm(SimpleNamespace(bot=bot), interaction(), {KEY: entry()})
+        self.assertEqual([type(child).__name__ for child in view.children],
+                         ["Select", "Select", "Select", "Button"])
+        self.assertEqual(view.scope_value, "unfinished")
+
+    def test_picker(self):
+        view = picker.Picker(SimpleNamespace(), interaction(), {KEY: entry()})
+        self.assertEqual(len(view.children), 1)
+
+    def test_picker_after_back(self):
+        view = picker.Picker(SimpleNamespace(), interaction(), {KEY: entry()}, start=("4-bi0sCTF",))
+        self.assertEqual([child.label for child in view.children if isinstance(child, discord.ui.Button)],
+                         ["Back"])
+
+    def test_pull_modal(self):
+        modal = pull.PullModal(SimpleNamespace(), interaction(), ["crypto", "web"])
+        self.assertEqual(len(modal.to_dict()["components"]), 5)
+
+    def test_confirm_view(self):
+        view = pull.ConfirmView(SimpleNamespace(), SimpleNamespace(event="4-bi0sCTF"), 7)
+        self.assertTrue(view.children)
+
+    def test_alarm_modal(self):
+        modal = alarms.AlarmModal(SimpleNamespace())
+        self.assertEqual(len(modal.to_dict()["components"]), 5)
+
+    def test_alarm_end_modal(self):
+        modal = alarms.EndModal(SimpleNamespace(draft={}))
+        self.assertEqual(len(modal.to_dict()["components"]), 1)
+
+    def test_alarm_confirm(self):
+        draft = {"name": "bi0sCTF", "start_at": None, "end_at": None, "channel": 9, "mention": None,
+                 "reminders": [], "message": ""}
+        view = alarms.AlarmConfirm(SimpleNamespace(), draft, 7)
+        self.assertTrue(view.children)
+
+
+if __name__ == "__main__":
+    unittest.main()

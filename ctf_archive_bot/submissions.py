@@ -327,7 +327,7 @@ class WriteupModal(discord.ui.Modal):
         self.body = discord.ui.TextInput(style=discord.TextStyle.paragraph, required=True, max_length=4000,
                                          placeholder="Approach, dead ends, the script that solved it…")
         self.link = discord.ui.TextInput(required=False, max_length=500, placeholder="https://…")
-        self.visibility = discord.ui.StringSelect(options=[
+        self.visibility = discord.ui.Select(options=[
             discord.SelectOption(label="Public in the thread", value="public", default=True),
             discord.SelectOption(label="Managers only", value="managers")])
         self.files = discord.ui.FileUpload(required=False, max_values=MAX_FILES)
