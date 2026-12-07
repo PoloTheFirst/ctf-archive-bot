@@ -174,11 +174,11 @@ class TicketBook:
 
 def _caller_authenticated(request):
     settings = getattr(request.app.state.bot, "settings", None)
-    token = str(getattr(settings, "api_token", "") or "").strip()
+    bearer = str(getattr(settings, "control_credential", "") or "").strip()
     scheme, _, supplied = request.headers.get("authorization", "").partition(" ")
     supplied = supplied.strip()
-    return bool(token) and scheme.lower() == "bearer" and hmac.compare_digest(
-        supplied.encode("utf-8"), token.encode("utf-8"))
+    return bool(bearer) and scheme.lower() == "bearer" and hmac.compare_digest(
+        supplied.encode("utf-8"), bearer.encode("utf-8"))
 
 
 def _thread_usage(bot):
@@ -359,26 +359,26 @@ async def _run_sync(bot, job_id, runner):
 
 def _token(request):
     settings = getattr(request.app.state.bot, "settings", None)
-    token = str(getattr(settings, "api_token", "") or "").strip()
-    if not token:
+    bearer = str(getattr(settings, "control_credential", "") or "").strip()
+    if not bearer:
         raise _fail(503, "api_token_missing", "set CTF_ARCHIVE_BOT_API_TOKEN to serve the control API")
-    return token
+    return bearer
 
 
 async def _require_token(request: Request):
-    token = _token(request)
+    bearer = _token(request)
     scheme, _, supplied = request.headers.get("authorization", "").partition(" ")
     supplied = supplied.strip()
     if scheme.lower() != "bearer" or not supplied or not hmac.compare_digest(
-            supplied.encode("utf-8"), token.encode("utf-8")):
+            supplied.encode("utf-8"), bearer.encode("utf-8")):
         raise _fail(401, "unauthorized", "a Bearer token is required")
 
 
 async def _require_signature(request: Request):
-    token = _token(request)
+    bearer = _token(request)
     body = await request.body()
     scheme, _, supplied = request.headers.get("x-ctf-signature", "").partition("=")
-    expected = hmac.new(token.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    expected = hmac.new(bearer.encode("utf-8"), body, hashlib.sha256).hexdigest()
     if scheme.lower() != "sha256" or not supplied.strip() or not hmac.compare_digest(
             supplied.strip().lower().encode("utf-8"), expected.encode("utf-8")):
         raise _fail(401, "bad_signature", "X-CTF-Signature must be sha256=<hex> over the raw body")

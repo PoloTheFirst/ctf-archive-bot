@@ -35,14 +35,14 @@ class ConfigError(ValueError):
 class Settings:
     repo: Path
     archive: Path
-    token: str
+    bot_credential: str
     channel_id: int
     current: str
     remote: str
     branch: str
     publish: bool
     first_number: int
-    api_token: str
+    control_credential: str
     api_host: str
     api_port: int
     thread_log: bool
@@ -103,14 +103,14 @@ def load(repo, local=False):
     return Settings(
         repo=repo,
         archive=Path(_value(raw, "CTF_ARCHIVE", "~/Documents/challenge_archive")).expanduser().resolve(),
-        token=_value(raw, "CTF_ARCHIVE_BOT_TOKEN", ""),
+        bot_credential=_value(raw, "CTF_ARCHIVE_BOT_TOKEN", ""),
         channel_id=int(channel or 0),
         current=_value(raw, "CTF_ARCHIVE_BOT_CURRENT_EVENT", ""),
         remote="" if local else _value(raw, "CTF_GIT_REMOTE", ""),
         branch=_value(raw, "CTF_GIT_BRANCH", "main"),
         publish=_value(raw, "CTF_PUBLISH_CATALOG", "0").lower() in TRUTHY,
         first_number=_integer(raw, "CTF_FIRST_COMPETITION_NUMBER", 4),
-        api_token=_value(raw, "CTF_ARCHIVE_BOT_API_TOKEN", ""),
+        control_credential=_value(raw, "CTF_ARCHIVE_BOT_API_TOKEN", ""),
         api_host=_value(raw, "CTF_ARCHIVE_BOT_API_HOST", "127.0.0.1"),
         api_port=_integer(raw, "CTF_ARCHIVE_BOT_API_PORT", 8788, minimum=1),
         thread_log=_value(raw, "CTF_ARCHIVE_BOT_THREAD_LOG", "on").lower() in TRUTHY,
@@ -139,7 +139,7 @@ def _channels(text):
 
 
 def require_bot(settings):
-    if not settings.token:
+    if not settings.bot_credential:
         raise ConfigError("set CTF_ARCHIVE_BOT_TOKEN (or the legacy DISCORD_BOT_TOKEN) in .env")
     if not settings.channel_id:
         raise ConfigError("set CTF_ARCHIVE_BOT_CHANNEL_ID (or the legacy DISCORD_COMPETITION_CHANNEL_ID)")

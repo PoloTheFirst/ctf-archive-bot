@@ -7,12 +7,13 @@ Reviewed 2026-12-08 (Asia/Hong_Kong).
 
 ## Current release
 
-CTF Archive Bot 1.2.2 (code 1020200) reports its shipped identity from ctf_archive_bot/version.py and makes the release gate read that module, so a half-finished bump fails the check instead of shipping a bot that answers with the previous version.
+CTF Archive Bot 1.4.0 (code 1040000) lets the admin console bind an event to a channel and replace the broadcast allow-list through the Control API, reports challenge threads and archive-derived challenge categories, and stores both settings in SQLite schema 4.
 
 ## Local verification
 
-131 application tests, the version check and the documentation check pass; setting the module back to 1.2.0 makes the version check exit 1 with both mismatches named.
+160 application tests, the version check, the documentation check and the governance audit pass (9 checks, 0 failures); the audit had failed the gitignore hygiene and public leak checks before this release.
 
 ## Next steps
 
-1. None open: 1.2.2 is the released identity.
+1. Publish the branch as a pull request, then move the deployment checkout to the merged main and restart the service.
+2. The console's Event channels and Broadcast cards read these routes; release them together.

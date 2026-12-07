@@ -65,7 +65,7 @@ class ApiTests(unittest.TestCase):
         self.queue = SimpleNamespace(enqueue=AsyncMock(return_value="job123"),
                                      audience=AsyncMock(return_value=[SimpleNamespace(id=5)]))
         self.pulls = SimpleNamespace(queue=self.queue, resolve=MagicMock(return_value=list(self.entries)))
-        self.settings = SimpleNamespace(api_token="secret", runtime=self.root,
+        self.settings = SimpleNamespace(control_credential="secret", runtime=self.root,
                                         archive=self.root / "archive", broadcast_channels=())
         self.bot = SimpleNamespace(settings=self.settings, store=self.store, guilds=[self.guild],
                                    pulls=self.pulls, publisher=SimpleNamespace(current="4-example"),
@@ -123,7 +123,7 @@ class ApiTests(unittest.TestCase):
             self.assertIsInstance(response.json()["detail"], str)
 
     def test_api_refuses_to_serve_without_token(self):
-        self.settings.api_token = ""
+        self.settings.control_credential = ""
         client = self.build_client()
         response = client.get("/api/v1/alarms", headers=self.auth)
         self.assertEqual(response.status_code, 503)
@@ -840,7 +840,7 @@ class BroadcastTests(unittest.TestCase):
         self.auth = {"Authorization": "Bearer secret"}
 
     def build(self, allowed, channel=None, channels=()):
-        settings = SimpleNamespace(api_token="secret", runtime=self.root, archive=self.root / "archive",
+        settings = SimpleNamespace(control_credential="secret", runtime=self.root, archive=self.root / "archive",
                                    broadcast_channels=tuple(allowed))
         guild = MagicMock(id=1)
         guild.channels = list(channels)
@@ -870,7 +870,7 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["error"], "channel_not_allowed")
 
-    def test_broadcast_requires_the_control_token(self):
+    def test_broadcast_requires_the_control_credential(self):
         client = self.build([7], self.channel())
         response = client.post("/api/v1/messages", json={"channel": 7, "content": "hello"})
         self.assertEqual(response.status_code, 401)
@@ -1015,7 +1015,7 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(refused.json()["error"], "channel_not_allowed")
 class RouteTests(unittest.TestCase):
     def test_routes_are_exactly_the_contract(self):
-        app = create_app(SimpleNamespace(settings=SimpleNamespace(api_token="secret")))
+        app = create_app(SimpleNamespace(settings=SimpleNamespace(control_credential="secret")))
         routes = {(method.upper(), path) for path, item in app.openapi()["paths"].items()
                   for method in item}
         self.assertEqual(routes, {
