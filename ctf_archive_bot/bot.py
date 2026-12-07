@@ -8,8 +8,9 @@ import discord
 from discord import app_commands
 
 from .archive import atomic_write, competition_order, has_challenge_folder, read_catalog
-from .discord_sync import CHANNEL_TYPES, Publisher, enroll_members, marked_status
+from .discord_sync import CHANNEL_TYPES, Publisher, clip, enroll_members, marked_status
 from .picker import Picker
+from .pull import MODES, SCOPES, PullPlan, Pulls
 from .state import STATES, Store
 from .submissions import Submissions, WriteupModal
 from .sync import CATALOG, reconcile
@@ -37,6 +38,7 @@ class Bot(discord.Client):
         self.work = asyncio.Lock()
         self.publisher = Publisher(self, self.store, repo, archive, current)
         self.submissions = Submissions(self)
+        self.pulls = Pulls(self)
         self.tree = app_commands.CommandTree(self)
         self.tree.on_error = self.report_error
         self.online = False
@@ -52,7 +54,8 @@ class Bot(discord.Client):
         self.register(anchor.guild)
         await self.tree.sync(guild=anchor.guild)
         self.background = [asyncio.create_task(self.watcher.run()), asyncio.create_task(self.heartbeat()),
-                           asyncio.create_task(self.thread_status.run(anchor.guild.id))]
+                           asyncio.create_task(self.thread_status.run(anchor.guild.id)),
+                           self.pulls.queue.start()]
 
     def register(self, guild):
         group = app_commands.Group(name="ctf", description="Competition challenge archive")
@@ -75,6 +78,15 @@ class Bot(discord.Client):
         group.add_command(flag)
         mark = group.command(name="mark", description="Correct a thread status by hand (managers only)")(self.mark)
         mark.autocomplete("challenge")(self.challenge_autocomplete)
+        pull = group.command(name="pull", description="Add members to challenge threads")(self.pull)
+        pull.autocomplete("preset")(self.preset_autocomplete)
+        presets = app_commands.Group(name="presets", description="Saved pull rules")
+        presets.command(name="list", description="List saved pull rules")(self.list_presets)
+        presets.command(name="delete", description="Delete a saved pull rule")(self.delete_preset)
+        group.add_command(presets)
+        queue = app_commands.Group(name="queue", description="Background archive jobs")
+        queue.command(name="status", description="Show queued and recent jobs")(self.queue_status)
+        group.add_command(queue)
         self.tree.add_command(group, guild=guild)
 
     async def publish_commands(self):
@@ -157,6 +169,52 @@ class Bot(discord.Client):
         picker = Picker(self, interaction, entries)
         await interaction.response.send_message(picker.content(), view=picker, ephemeral=True)
 
+
+    # --- pull ----------------------------------------------------------
+    async def pull(self, interaction, preset: str | None = None):
+        await self.pulls.open_modal(interaction, preset)
+
+    async def preset_autocomplete(self, interaction, current):
+        presets = self.pulls.presets(interaction.guild_id)
+        return [app_commands.Choice(name=clip(name, 100), value=name)
+                for name in presets if current.casefold() in name.casefold()][:25]
+
+    async def list_presets(self, interaction):
+        presets = self.pulls.presets(interaction.guild_id)
+        if not presets:
+            await interaction.response.send_message("No pull presets saved for this competition.",
+                                                    ephemeral=True)
+            return
+        lines = []
+        for preset in presets.values():
+            try:
+                plan = PullPlan.from_json(preset.config)
+            except ValueError:
+                lines.append(f"· {preset.name} (unreadable)")
+                continue
+            lines.append(f"· {preset.name} · {SCOPES[plan.scope]} · {MODES[plan.mode]} · "
+                         f"{', '.join(plan.categories)}")
+        await interaction.response.send_message("\n".join(lines)[:1900], ephemeral=True)
+
+    async def delete_preset(self, interaction, name: str):
+        if not self.manager(interaction):
+            await interaction.response.send_message("Manage Server permission is required.", ephemeral=True)
+            return
+        removed = self.store.delete_preset(interaction.guild_id, self.publisher.current, name)
+        text = f"Deleted preset {name}." if removed else "No preset with that name."
+        await interaction.response.send_message(text, ephemeral=True)
+
+    async def queue_status(self, interaction):
+        jobs = self.store.recent_jobs(10)
+        if not jobs:
+            await interaction.response.send_message("No archive jobs yet.", ephemeral=True)
+            return
+        lines = []
+        for job in jobs:
+            stamp = f"<t:{job.created_at}:R>"
+            lines.append(f"· {job.id} · {job.kind} · {job.state} · {job.progress}/{job.total} · {stamp}"
+                         + (f" · {job.error}" if job.error else ""))
+        await interaction.response.send_message("\n".join(lines)[:1900], ephemeral=True)
 
     # --- submissions ---------------------------------------------------
     def manager(self, interaction):

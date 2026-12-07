@@ -125,6 +125,10 @@ class Store:
                               "WHERE parent=? AND key=?", (parent, key)).fetchone()
         return Card(*row) if row else None
 
+    def card_by_message(self, parent, message):
+        return self.db.execute("SELECT key,parent,message,signature,status,applied FROM cards "
+                               "WHERE parent=? AND message=?", (parent, message)).fetchone()
+
     def tracked_threads(self, parent):
         return dict(self.db.execute("SELECT message,key FROM cards WHERE parent=? AND message IS NOT NULL",
                                     (parent,)))
