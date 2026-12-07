@@ -1,6 +1,6 @@
 [project]
 name = "ctf-archive-bot"
-version = "1.3.0"
+version = "1.4.0"
 license = "GPL-3.0-or-later"
 description = "A workstation-backed Discord challenge archive and status picker"
 requires-python = ">=3.11"

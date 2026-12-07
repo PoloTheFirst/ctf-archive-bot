@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .archive import EVENT
+
 
 class Payload(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -91,3 +93,38 @@ class AlarmUpdate(Payload):
     end_at: int | None = Field(default=None, gt=0)
     sync_event: bool | None = None
     auto_crawl: bool | None = None
+
+
+class ChannelConfig(Payload):
+    """Bind an event to a guild channel, or create one beside the current anchor."""
+
+    event: str = Field(min_length=1, max_length=80)
+    channel: int | None = None
+    create: bool = False
+
+    @field_validator("event")
+    @classmethod
+    def _event(cls, value):
+        if not EVENT.match(value):
+            raise ValueError("event must start with a competition number, such as 4-example")
+        return value
+
+    @field_validator("channel")
+    @classmethod
+    def _channel_id(cls, value):
+        if value is not None and value <= 0:
+            raise ValueError("channel must be a positive channel id")
+        return value
+
+
+class BroadcastChannels(Payload):
+    """The effective broadcast allow-list; an empty list disables sending."""
+
+    channels: list[int] = Field(default_factory=list, max_length=50)
+
+    @field_validator("channels")
+    @classmethod
+    def _channel_ids(cls, value):
+        if any(not isinstance(item, int) or item <= 0 for item in value):
+            raise ValueError("channel ids must be positive integers")
+        return list(dict.fromkeys(value))

@@ -27,10 +27,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import Field, ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .archive import atomic_write, component
+from .archive import atomic_write, children, component, events
 from .alarms import end_alarm
-from .contracts import (AlarmConfig, AlarmUpdate, DownloadConfig, MessageConfig, Payload,
-                        PullConfig)
+from .contracts import (AlarmConfig, AlarmUpdate, BroadcastChannels, ChannelConfig, DownloadConfig,
+                        MessageConfig, Payload, PullConfig)
 from .migrations import SCHEMA_VERSION
 from .pull import PullPlan, eta_seconds
 from .version import API_VERSION, VERSION_CODE, __version__
@@ -41,9 +41,14 @@ DEFAULT_CODES = {400: "bad_request", 403: "forbidden", 404: "not_found", 405: "m
 
 BOT_UNIT = "ctf-archive-bot.service"
 THREAD_CAP = 1000
+THREADS_CAP = 500
 TICKET_TTL = 300
-CAPABILITIES = ("alarms", "archives", "ingest", "manifest", "messages", "meta", "metadata", "package",
-                "pull", "sync", "tickets")
+CHANNEL_NAME_CAP = 90
+CHANNEL_TOPIC = "ctf-archive/competition/"
+BINDABLE_TYPES = {"text", "news", "announcement", "forum"}
+BROADCAST_TYPES = {"text", "news", "announcement"}
+CAPABILITIES = ("alarms", "archives", "channels", "ingest", "manifest", "messages", "meta",
+                "metadata", "package", "pull", "sync", "tickets")
 BROADCAST_LIMIT = 10
 BROADCAST_WINDOW = 60
 MASS_MENTIONS = ("@everyone", "@here")
@@ -211,8 +216,24 @@ def _type_name(value):
     return str(getattr(value, "name", None) or value)
 
 
-def _challenge_categories(bot):
-    """Catalog challenge categories grouped by event; the pull filter's own vocabulary."""
+def _archive_categories(bot):
+    """The archive tree's own vocabulary: categories that hold at least one challenge."""
+    root = getattr(bot, "archive", None)
+    if root is None:
+        raise ValueError("the archive directory is unavailable")
+    root = Path(root)
+    if not root.is_dir():
+        raise ValueError("the archive directory is unavailable")
+    grouped = {}
+    for event in events(root, int(getattr(bot, "first_number", 0) or 0)):
+        names = [category.name for category in children(event) if children(category)]
+        if names:
+            grouped[event.name] = names
+    return {event: sorted(names, key=str.casefold) for event, names in sorted(grouped.items())}
+
+
+def _catalog_categories(bot):
+    """The cached catalog walk; only used when the archive cannot be read."""
     catalog = getattr(getattr(bot, "pulls", None), "catalog", None)
     if catalog is None:
         return {}
@@ -231,7 +252,43 @@ def _challenge_categories(bot):
     return {event: sorted(names, key=str.casefold) for event, names in sorted(grouped.items())}
 
 
-def _discord_metadata(bot, guild, limit, query, offset=0):
+def _challenge_categories(bot):
+    """Challenge categories grouped by event, read from disk so the console never sees stale ones."""
+    try:
+        return _archive_categories(bot)
+    except (OSError, TypeError, ValueError):
+        return _catalog_categories(bot)
+
+
+async def _guild_threads(guild, cap=THREADS_CAP):
+    """Challenge threads from the forum caches plus the guild's active threads, deduplicated."""
+    seen = {}
+    for channel in getattr(guild, "channels", None) or []:
+        if _type_name(getattr(channel, "type", "")) != "forum":
+            continue
+        cached = list(getattr(channel, "threads", None) or [])
+        if cached:
+            for thread in cached:
+                seen.setdefault(int(thread.id), thread)
+            continue
+        archived = getattr(channel, "archived_threads", None)
+        if not callable(archived):
+            continue
+        try:
+            async for thread in archived(limit=cap):
+                seen.setdefault(int(thread.id), thread)
+        except (discord.HTTPException, AttributeError, TypeError):
+            continue
+    for thread in getattr(guild, "threads", None) or []:
+        seen.setdefault(int(thread.id), thread)
+    rows = sorted(seen.values(), key=lambda thread: str(getattr(thread, "name", "")).casefold())
+    return ([{"id": int(thread.id), "name": str(getattr(thread, "name", "")),
+              "parent_id": int(getattr(thread, "parent_id", 0) or 0),
+              "archived": bool(getattr(thread, "archived", False))} for thread in rows[:cap]],
+            len(rows) > cap)
+
+
+async def _discord_metadata(bot, guild, limit, query, offset=0):
     channels = list(getattr(guild, "channels", None) or [])
     categories = list(getattr(guild, "categories", None) or [])
     if not categories:
@@ -255,8 +312,10 @@ def _discord_metadata(bot, guild, limit, query, offset=0):
         members.append({"id": int(member.id), "display_name": name,
                         "bot": bool(getattr(member, "bot", False))})
     page = members[offset:offset + limit]
+    threads, threads_truncated = await _guild_threads(guild)
     return {"channels": rows, "categories": category_rows, "roles": roles, "members": page,
-            "challenge_categories": _challenge_categories(bot),
+            "challenge_categories": _challenge_categories(bot), "threads": threads,
+            "threads_truncated": threads_truncated,
             "truncated": offset + len(page) < len(members)}
 
 
@@ -386,9 +445,38 @@ def _ingest(settings, bundle):
     return {"written": written, "skipped": skipped}
 
 
-def _broadcast_channels(settings):
-    """The allow-list this process may post into; empty means the feature is off."""
-    return tuple(int(item) for item in getattr(settings, "broadcast_channels", ()))
+def _broadcast_channels(bot):
+    """The effective allow-list and where it came from; every route reads the list here."""
+    stored = bot.store.setting("broadcast_channels")
+    if stored is not None:
+        return (tuple(item for item in _json_list(stored) if isinstance(item, int) and item > 0),
+                "settings")
+    fallback = tuple(int(item) for item in getattr(bot.settings, "broadcast_channels", ()))
+    return fallback, ("env" if fallback else "none")
+
+
+def _guild_channels(guild):
+    """Every channel this guild currently exposes, keyed by id."""
+    return {int(channel.id): channel for channel in getattr(guild, "channels", None) or []
+            if getattr(channel, "id", None) is not None}
+
+
+def _channel_name(event):
+    """The channel title Publisher.parent creates; keep the two expressions in step."""
+    return re.sub(r"[^\w-]+", "-", event.casefold()).strip("-")[:CHANNEL_NAME_CAP] or "competition"
+
+
+def _competition_topic(event):
+    """The topic tag Publisher.parent writes; keep the two expressions in step."""
+    return CHANNEL_TOPIC + hashlib.sha256(event.encode()).hexdigest()
+
+
+def _anchor_channel(bot, guild, channels):
+    anchor = channels.get(int(getattr(bot.settings, "channel_id", 0) or 0))
+    if anchor is None:
+        current = str(getattr(getattr(bot, "publisher", None), "current", "") or "")
+        anchor = channels.get(bot.store.channels(guild.id).get(current))
+    return anchor
 
 
 def _rate_allows(state, now=None, limit=BROADCAST_LIMIT, window=BROADCAST_WINDOW):
@@ -585,15 +673,89 @@ def create_app(bot):
 
     @api.get("/meta")
     async def meta():
+        allowed, source = _broadcast_channels(bot)
         return {"api_version": API_VERSION, "bot_version": __version__, "version_code": VERSION_CODE,
                 "schema": SCHEMA_VERSION, "capabilities": list(CAPABILITIES),
-                "broadcast": {"channels": list(_broadcast_channels(bot.settings))}}
+                "broadcast": {"channels": list(allowed), "source": source}}
 
     @api.get("/discord/metadata")
     async def discord_metadata(limit: int = 100, query: str = "", offset: int = 0):
         guild = guild_or_fail()
-        return _discord_metadata(bot, guild, max(1, min(limit, 1000)), query,
-                                 max(0, min(offset, 10_000)))
+        return await _discord_metadata(bot, guild, max(1, min(limit, 1000)), query,
+                                       max(0, min(offset, 10_000)))
+
+    @api.get("/channels")
+    async def list_channels():
+        guild = guild_or_fail()
+        catalogue = _guild_channels(guild)
+        rows = []
+        for event, channel_id in sorted(bot.store.channels(guild.id).items()):
+            channel = catalogue.get(channel_id)
+            rows.append({"event": event, "channel": channel_id,
+                         "name": str(getattr(channel, "name", "")) if channel else "",
+                         "type": _type_name(getattr(channel, "type", "")) if channel else "",
+                         "exists": channel is not None})
+        return {"channels": rows}
+
+    @api.post("/channels", status_code=201)
+    async def bind_channel(config: ChannelConfig):
+        guild = guild_or_fail()
+        catalogue = _guild_channels(guild)
+        created = False
+        if config.channel is not None:
+            channel = catalogue.get(config.channel)
+            if channel is None:
+                raise _fail(404, "channel_not_found", "the guild has no channel with that id")
+            if _type_name(getattr(channel, "type", "")) not in BINDABLE_TYPES:
+                raise _fail(409, "channel_wrong_type", "bind a text, announcement or forum channel")
+        elif config.create:
+            anchor = _anchor_channel(bot, guild, catalogue)
+            if anchor is None:
+                raise _fail(409, "anchor_unavailable",
+                            "the current competition channel is not visible to the bot")
+            forum = _type_name(getattr(anchor, "type", "")) == "forum"
+            factory = getattr(guild, "create_forum" if forum else "create_text_channel")
+            channel = await factory(_channel_name(config.event), category=anchor.category,
+                                    overwrites=anchor.overwrites,
+                                    topic=_competition_topic(config.event),
+                                    reason="CTF archive channel binding")
+            created = True
+        else:
+            raise _fail(400, "channel_required", "provide channel or create")
+        if config.channel is not None and config.channel in {
+                ident for event, ident in bot.store.channels(guild.id).items()
+                if event != config.event}:
+            raise _fail(409, "channel_already_bound", "that channel is bound to another event")
+        bot.store.bind(guild.id, config.event, int(channel.id))
+        return {"event": config.event, "channel": int(channel.id),
+                "name": str(getattr(channel, "name", "")), "created": created}
+
+    @api.delete("/channels/{event}")
+    async def unbind_channel(event: str):
+        guild = guild_or_fail()
+        if event not in bot.store.channels(guild.id):
+            raise _fail(404, "channel_not_bound", "no channel is bound to that event")
+        bot.store.unbind(guild.id, event)
+        return {"event": event, "unbound": True}
+
+    @api.get("/broadcast/channels")
+    async def get_broadcast_channels():
+        allowed, source = _broadcast_channels(bot)
+        return {"channels": list(allowed), "source": source}
+
+    @api.put("/broadcast/channels")
+    async def set_broadcast_channels(config: BroadcastChannels):
+        guild = guild_or_fail()
+        catalogue = _guild_channels(guild)
+        for channel_id in config.channels:
+            channel = catalogue.get(channel_id)
+            if channel is None:
+                raise _fail(404, "channel_not_found", "the guild has no channel with that id")
+            if _type_name(getattr(channel, "type", "")) not in BROADCAST_TYPES:
+                raise _fail(409, "channel_wrong_type",
+                            "broadcast into a text or announcement channel")
+        bot.store.remember("broadcast_channels", json.dumps(config.channels))
+        return {"channels": config.channels, "source": "settings"}
 
     @api.post("/sync", status_code=202)
     async def start_sync():
@@ -611,10 +773,11 @@ def create_app(bot):
     @api.post("/messages")
     async def send_message(config: MessageConfig):
         """One prepared message to one allow-listed channel; never a mass mention."""
-        allowed = _broadcast_channels(bot.settings)
+        allowed, _ = _broadcast_channels(bot)
         if not allowed:
             raise _fail(400, "broadcast_disabled",
-                        "set CTF_ARCHIVE_BOT_BROADCAST_CHANNELS to enable sending")
+                        "the broadcast allow-list is empty; set it with PUT /api/v1/broadcast/channels "
+                        "or CTF_ARCHIVE_BOT_BROADCAST_CHANNELS")
         if config.channel not in allowed:
             raise _fail(400, "channel_not_allowed", "that channel is not on the broadcast allow-list")
         text = config.content.strip()

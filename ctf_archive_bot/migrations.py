@@ -1,5 +1,5 @@
 """Append-only schema migrations keyed by PRAGMA user_version."""
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 MIGRATIONS = (
     (1, """
@@ -106,6 +106,9 @@ MIGRATIONS = (
     (3, """
         ALTER TABLE archive_jobs ADD COLUMN artifact_sha256 TEXT;
         ALTER TABLE archive_jobs ADD COLUMN artifact_bytes INTEGER;
+    """),
+    (4, """
+        CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     """),
 )
 

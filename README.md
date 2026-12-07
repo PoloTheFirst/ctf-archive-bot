@@ -102,13 +102,15 @@ When `CTF_ARCHIVE_BOT_API_TOKEN` is set and the `api` feature is enabled, the bo
 
 `POST /api/v1/pull` has two outcomes. Without `dry_run` it validates the plan, persists the named preset for `mode: save` or `both`, and answers `202` with the queued job id and entry count; an empty resolution is `409 no_matches`. With `dry_run: true` it validates and resolves the same way but answers `200` with `{dry_run, event, scope, mode, challenges, members, eta_seconds}`, queues no job and saves no preset, so an empty resolution is a `200` preview with `challenges: 0`; a `save` or `both` dry run also skips the preset requirement because nothing is written.
 
-`POST /api/v1/messages` posts one prepared message into a channel named in `CTF_ARCHIVE_BOT_BROADCAST_CHANNELS` (comma-separated ids; empty disables the route). It refuses `@everyone` and `@here`, sends with `AllowedMentions.none()`, answers a `dry_run` preview without sending anything, and stops after ten sends a minute. `GET /api/v1/meta` reports the allow-list to an authenticated caller.
+`POST /api/v1/messages` posts one prepared message into a channel on the effective broadcast allow-list: the stored `broadcast_channels` list when one exists, otherwise `CTF_ARCHIVE_BOT_BROADCAST_CHANNELS` (comma-separated ids). An empty effective list disables the route. It refuses `@everyone` and `@here`, sends with `AllowedMentions.none()`, answers a `dry_run` preview without sending anything, and stops after ten sends a minute. `GET /api/v1/broadcast/channels` reports the list and its source, `PUT /api/v1/broadcast/channels` replaces it after checking every id, and `GET /api/v1/meta` reports it to an authenticated caller.
 
 | Route | Purpose |
 | --- | --- |
 | `GET /health` | Unauthenticated liveness, schema and release identity, thread headroom, queue depth and listener snapshot |
 | `GET /api/v1/meta` | API version, bot version, version code, schema and capability list |
-| `GET /api/v1/discord/metadata` | Channels, Discord categories, roles, a filtered, paginated member list, and `challenge_categories` (the catalog's event -> challenge-category vocabulary that a pull filter accepts) |
+| `GET /api/v1/discord/metadata` | Channels, Discord categories, roles, a filtered, paginated member list, forum threads (`threads`, `threads_truncated`), and `challenge_categories` (the archive tree's event -> challenge-category vocabulary that a pull filter accepts) |
+| `GET` / `POST /api/v1/channels` | List event-channel bindings, or bind an event to an existing channel or a new one |
+| `DELETE /api/v1/channels/{event}` | Remove an event's channel binding |
 | `POST /api/v1/pull` | Preview a pull plan with `dry_run`, or enqueue it |
 | `GET /api/v1/pull/{job_id}` | Read one background job |
 | `GET` / `POST /api/v1/alarms` | List or create event alarms |
@@ -122,6 +124,7 @@ When `CTF_ARCHIVE_BOT_API_TOKEN` is set and the `api` feature is enabled, the bo
 | `GET /api/v1/archives/{job_id}/download` | Download a finished package with a bearer header or a ticket |
 | `POST /api/v1/sync` | Run one catalog reconcile in a worker thread |
 | `POST /api/v1/messages` | Post one prepared message into an allow-listed channel |
+| `GET` / `PUT /api/v1/broadcast/channels` | Read or replace the broadcast allow-list |
 | `POST /api/v1/ingest/challenges` | Write a ChallengeBundle v1 into the archive |
 
 ## Automatic crawler releases

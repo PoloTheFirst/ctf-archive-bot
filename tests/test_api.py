@@ -354,9 +354,10 @@ class ApiTests(unittest.TestCase):
         self.assertEqual((body["api_version"], body["bot_version"], body["version_code"]),
                          (API_VERSION, __version__, VERSION_CODE))
         self.assertEqual(body["schema"], SCHEMA_VERSION)
-        self.assertEqual(body["capabilities"], ["alarms", "archives", "ingest", "manifest", "messages",
-                                                 "meta", "metadata", "package", "pull", "sync",
-                                                 "tickets"])
+        self.assertEqual(body["capabilities"], ["alarms", "archives", "channels", "ingest", "manifest",
+                                                 "messages", "meta", "metadata", "package", "pull",
+                                                 "sync", "tickets"])
+        self.assertEqual(body["broadcast"], {"channels": [], "source": "none"})
         unauthorized = self.client.get("/api/v1/meta")
         self.assertEqual((unauthorized.status_code, unauthorized.json()["error"]),
                          (401, "unauthorized"))
@@ -376,8 +377,11 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertEqual(set(body), {"channels", "categories", "roles", "members",
-                                     "challenge_categories", "truncated"})
+                                     "challenge_categories", "threads", "threads_truncated",
+                                     "truncated"})
         self.assertEqual(body["challenge_categories"], {})
+        self.assertEqual(body["threads"], [])
+        self.assertFalse(body["threads_truncated"])
         self.assertEqual(set(body["channels"][0]), {"id", "name", "type", "parent_id", "position"})
         self.assertEqual((body["channels"][0]["id"], body["channels"][0]["type"]),
                          (111111111111111111, "text"))
@@ -413,6 +417,176 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["challenge_categories"], {})
 
+    def test_discord_metadata_lists_forum_threads_once(self):
+        shared = SimpleNamespace(id=700000000000000001, name="Beta challenge",
+                                 parent_id=700000000000000000, archived=False)
+        active = SimpleNamespace(id=700000000000000002, name="alpha challenge",
+                                 parent_id=700000000000000000, archived=True)
+        self.guild.channels = [SimpleNamespace(id=700000000000000000, name="challenges",
+                                               type="forum", threads=[shared])]
+        self.guild.threads = [shared, active]
+        body = self.client.get("/api/v1/discord/metadata", headers=self.auth).json()
+        self.assertEqual([row["id"] for row in body["threads"]],
+                         [700000000000000002, 700000000000000001])
+        self.assertEqual(set(body["threads"][0]), {"id", "name", "parent_id", "archived"})
+        self.assertEqual(body["threads"][0]["parent_id"], 700000000000000000)
+        self.assertTrue(body["threads"][0]["archived"])
+        self.assertFalse(body["threads_truncated"])
+
+    def test_discord_metadata_uses_the_archived_threads_fallback(self):
+        thread = SimpleNamespace(id=700000000000000003, name="archived challenge",
+                                 parent_id=700000000000000000, archived=True)
+
+        class Forum:
+            id = 700000000000000000
+            name = "challenges"
+            type = "forum"
+            threads = []
+
+            async def archived_threads(self, limit=500):
+                yield thread
+
+        self.guild.channels = [Forum()]
+        self.guild.threads = []
+        body = self.client.get("/api/v1/discord/metadata", headers=self.auth).json()
+        self.assertEqual([row["id"] for row in body["threads"]], [700000000000000003])
+
+    def test_discord_metadata_caps_the_thread_list(self):
+        self.guild.channels = []
+        self.guild.threads = [SimpleNamespace(id=800000000000000000 + index,
+                                              name=f"thread {index:03d}",
+                                              parent_id=700000000000000000, archived=False)
+                              for index in range(501)]
+        body = self.client.get("/api/v1/discord/metadata", headers=self.auth).json()
+        self.assertEqual(len(body["threads"]), 500)
+        self.assertTrue(body["threads_truncated"])
+
+    def test_discord_metadata_reads_challenge_categories_from_the_archive(self):
+        self.bot.archive = self.root / "archive"
+        populated = self.bot.archive / "4-example" / "pwn" / "warmup"
+        populated.mkdir(parents=True)
+        (self.bot.archive / "4-example" / "misc").mkdir()
+        self.bot.pulls.catalog = lambda: {("4-example", "web", "stale"): {},
+                                          ("9-ignored", "rev", "old"): {}}
+        body = self.client.get("/api/v1/discord/metadata", headers=self.auth).json()
+        self.assertEqual(body["challenge_categories"], {"4-example": ["pwn"]})
+
+    def channel(self, ident, name, kind="text", **extra):
+        return SimpleNamespace(id=ident, name=name, type=kind, parent_id=None, position=0, **extra)
+
+    def test_channels_list_reports_bound_channels_and_stale_ids(self):
+        self.guild.channels = [self.channel(2, "4-example"), self.channel(111111111111111111, "general")]
+        self.store.bind(1, "5-other", 222222222222222222)
+        response = self.client.get("/api/v1/channels", headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"channels": [
+            {"event": "4-example", "channel": 2, "name": "4-example", "type": "text",
+             "exists": True},
+            {"event": "5-other", "channel": 222222222222222222, "name": "", "type": "",
+             "exists": False}]})
+
+    def test_channel_bind_by_id(self):
+        self.guild.channels = [self.channel(111111111111111111, "5-other")]
+        response = self.client.post("/api/v1/channels",
+                                    json={"event": "5-other",
+                                          "channel": 111111111111111111}, headers=self.auth)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json(), {"event": "5-other",
+                                           "channel": 111111111111111111,
+                                           "name": "5-other", "created": False})
+        self.assertEqual(self.store.channels(1)["5-other"], 111111111111111111)
+
+    def test_channel_bind_rejects_a_category_or_voice_channel(self):
+        self.guild.channels = [self.channel(111111111111111111, "Events", kind="category"),
+                               self.channel(222222222222222222, "lobby", kind="voice")]
+        for ident in (111111111111111111, 222222222222222222):
+            response = self.client.post("/api/v1/channels",
+                                        json={"event": "5-other", "channel": ident},
+                                        headers=self.auth)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["error"], "channel_wrong_type")
+        self.assertNotIn("5-other", self.store.channels(1))
+
+    def test_channel_bind_reports_a_missing_channel(self):
+        response = self.client.post("/api/v1/channels",
+                                    json={"event": "5-other", "channel": 444444444444444444},
+                                    headers=self.auth)
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["error"], "channel_not_found")
+        self.assertNotIn("5-other", self.store.channels(1))
+
+    def test_channel_create_makes_a_text_channel_with_the_competition_topic(self):
+        anchor = self.channel(2, "4-example", category=SimpleNamespace(
+            id=333333333333333333, name="Events"), overwrites={555555555555555555: object()})
+        self.guild.channels = [anchor]
+        created = SimpleNamespace(id=444444444444444444, name="5-other")
+        self.guild.create_text_channel = AsyncMock(return_value=created)
+        self.guild.create_forum = AsyncMock(return_value=created)
+        response = self.client.post("/api/v1/channels",
+                                    json={"event": "5 other", "create": True}, headers=self.auth)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json(), {"event": "5 other", "channel": 444444444444444444,
+                                           "name": "5-other", "created": True})
+        self.guild.create_text_channel.assert_awaited_once()
+        args, kwargs = self.guild.create_text_channel.await_args
+        self.assertEqual(args, ("5-other",))
+        self.assertEqual(kwargs["topic"], "ctf-archive/competition/" +
+                         hashlib.sha256(b"5 other").hexdigest())
+        self.assertEqual(kwargs["category"], anchor.category)
+        self.assertEqual(kwargs["overwrites"], anchor.overwrites)
+        self.guild.create_forum.assert_not_awaited()
+        self.assertEqual(self.store.channels(1)["5 other"], 444444444444444444)
+
+    def test_channel_create_makes_a_forum_under_a_forum_anchor(self):
+        anchor = self.channel(2, "4-example", kind="forum", category=SimpleNamespace(
+            id=333333333333333333, name="Events"), overwrites={})
+        self.guild.channels = [anchor]
+        created = SimpleNamespace(id=555555555555555555, name="6-forum")
+        self.guild.create_forum = AsyncMock(return_value=created)
+        self.guild.create_text_channel = AsyncMock(return_value=created)
+        response = self.client.post("/api/v1/channels",
+                                    json={"event": "6-forum", "create": True}, headers=self.auth)
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.json()["created"])
+        self.guild.create_forum.assert_awaited_once()
+        kwargs = self.guild.create_forum.await_args.kwargs
+        self.assertEqual(kwargs["topic"], "ctf-archive/competition/" +
+                         hashlib.sha256(b"6-forum").hexdigest())
+        self.guild.create_text_channel.assert_not_awaited()
+
+    def test_channel_bind_requires_a_channel_or_create(self):
+        response = self.client.post("/api/v1/channels", json={"event": "5-other"}, headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "channel_required")
+
+    def test_channel_rebinding_updates_the_binding(self):
+        self.guild.channels = [self.channel(111111111111111111, "4-renamed")]
+        response = self.client.post("/api/v1/channels",
+                                    json={"event": "4-example",
+                                          "channel": 111111111111111111}, headers=self.auth)
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(response.json()["created"])
+        self.assertEqual(self.store.channels(1)["4-example"], 111111111111111111)
+
+    def test_channel_refuses_a_channel_bound_to_another_event(self):
+        self.guild.channels = [self.channel(111111111111111111, "5-other"),
+                               self.channel(222222222222222222, "6-third")]
+        self.store.bind(1, "5-other", 111111111111111111)
+        response = self.client.post("/api/v1/channels",
+                                    json={"event": "6-third",
+                                          "channel": 111111111111111111}, headers=self.auth)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"], "channel_already_bound")
+        self.assertNotIn("6-third", self.store.channels(1))
+
+    def test_channel_unbind_removes_the_binding_once(self):
+        response = self.client.delete("/api/v1/channels/4-example", headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"event": "4-example", "unbound": True})
+        self.assertNotIn("4-example", self.store.channels(1))
+        again = self.client.delete("/api/v1/channels/4-example", headers=self.auth)
+        self.assertEqual(again.status_code, 404)
+        self.assertEqual(again.json()["error"], "channel_not_bound")
     def test_sync_runs_a_reconcile_job(self):
         self.bot.sync_now = AsyncMock(return_value={"changed": 2})
         response = self.client.post("/api/v1/sync", headers=self.auth)
@@ -665,10 +839,12 @@ class BroadcastTests(unittest.TestCase):
         self.addCleanup(self.store.db.close)
         self.auth = {"Authorization": "Bearer secret"}
 
-    def build(self, allowed, channel=None):
+    def build(self, allowed, channel=None, channels=()):
         settings = SimpleNamespace(api_token="secret", runtime=self.root, archive=self.root / "archive",
                                    broadcast_channels=tuple(allowed))
-        bot = SimpleNamespace(settings=settings, store=self.store, guilds=[MagicMock(id=1)], online=True,
+        guild = MagicMock(id=1)
+        guild.channels = list(channels)
+        bot = SimpleNamespace(settings=settings, store=self.store, guilds=[guild], online=True,
                               get_channel=MagicMock(return_value=channel))
         client = TestClient(create_app(bot))
         self.addCleanup(client.close)
@@ -777,11 +953,66 @@ class BroadcastTests(unittest.TestCase):
         client = self.build([7, 9], self.channel())
         response = client.get("/api/v1/meta", headers=self.auth)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["broadcast"], {"channels": [7, 9]})
+        self.assertEqual(response.json()["broadcast"], {"channels": [7, 9], "source": "env"})
         self.assertIn("messages", response.json()["capabilities"])
         self.assertEqual(client.get("/api/v1/meta").status_code, 401)
 
 
+    def target(self, ident, name, kind="text"):
+        return SimpleNamespace(id=ident, name=name, type=kind)
+
+    def test_broadcast_channels_read_from_the_environment_fallback(self):
+        client = self.build([7, 9])
+        response = client.get("/api/v1/broadcast/channels", headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"channels": [7, 9], "source": "env"})
+
+    def test_broadcast_channels_round_trip_through_settings(self):
+        client = self.build([7], channels=[self.target(222222222222222222, "ops")])
+        put = client.put("/api/v1/broadcast/channels",
+                         json={"channels": [222222222222222222]}, headers=self.auth)
+        self.assertEqual(put.status_code, 200)
+        self.assertEqual(put.json(), {"channels": [222222222222222222], "source": "settings"})
+        get = client.get("/api/v1/broadcast/channels", headers=self.auth)
+        self.assertEqual(get.json(), {"channels": [222222222222222222], "source": "settings"})
+        self.assertEqual(json.loads(self.store.setting("broadcast_channels")),
+                         [222222222222222222])
+
+    def test_broadcast_channels_validate_membership_and_type(self):
+        client = self.build([], channels=[self.target(7, "announcements"),
+                                          self.target(9, "lobby", kind="voice")])
+        missing = client.put("/api/v1/broadcast/channels",
+                             json={"channels": [7, 444444444444444444]}, headers=self.auth)
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(missing.json()["error"], "channel_not_found")
+        wrong = client.put("/api/v1/broadcast/channels", json={"channels": [9]},
+                           headers=self.auth)
+        self.assertEqual(wrong.status_code, 409)
+        self.assertEqual(wrong.json()["error"], "channel_wrong_type")
+        self.assertIsNone(self.store.setting("broadcast_channels"))
+
+    def test_broadcast_empty_allow_list_disables_sending(self):
+        client = self.build([7], self.channel(), channels=[self.target(7, "announcements")])
+        put = client.put("/api/v1/broadcast/channels", json={"channels": []}, headers=self.auth)
+        self.assertEqual(put.status_code, 200)
+        self.assertEqual(put.json(), {"channels": [], "source": "settings"})
+        response = client.post("/api/v1/messages", json={"channel": 7, "content": "hello"},
+                               headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "broadcast_disabled")
+
+    def test_broadcast_send_reads_the_settings_list_first(self):
+        channel = self.channel()
+        client = self.build([7], channel, channels=[self.target(8, "ops")])
+        self.store.remember("broadcast_channels", json.dumps([8]))
+        allowed = client.post("/api/v1/messages", json={"channel": 8, "content": "hello"},
+                              headers=self.auth)
+        self.assertEqual(allowed.status_code, 200)
+        channel.send.assert_awaited_once()
+        refused = client.post("/api/v1/messages", json={"channel": 7, "content": "hello"},
+                              headers=self.auth)
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(refused.json()["error"], "channel_not_allowed")
 class RouteTests(unittest.TestCase):
     def test_routes_are_exactly_the_contract(self):
         app = create_app(SimpleNamespace(settings=SimpleNamespace(api_token="secret")))
@@ -799,6 +1030,9 @@ class RouteTests(unittest.TestCase):
             ("POST", "/api/v1/archives/{job_id}/ticket"),
             ("GET", "/api/v1/archives/{job_id}/manifest"),
             ("GET", "/api/v1/archives/{job_id}/download"),
+            ("GET", "/api/v1/channels"), ("POST", "/api/v1/channels"),
+            ("DELETE", "/api/v1/channels/{event}"),
+            ("GET", "/api/v1/broadcast/channels"), ("PUT", "/api/v1/broadcast/channels"),
             ("POST", "/api/v1/messages"),
             ("POST", "/api/v1/sync"),
             ("POST", "/api/v1/ingest/challenges"),
