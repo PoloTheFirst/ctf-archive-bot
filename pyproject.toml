@@ -1,17 +1,18 @@
 [project]
-name = "ctf-discord-tidy-bot"
-version = "1.0.5"
+name = "ctf-archive-bot"
+version = "1.1.0-dev.1"
 license = "GPL-3.0-or-later"
 description = "A workstation-backed Discord challenge archive and status picker"
 requires-python = ">=3.11"
 dependencies = ["discord.py>=2.5,<3"]
 
 [project.scripts]
-ctf-tidy = "ctf_tidy.cli:main"
+ctf-archive-bot = "ctf_archive_bot.cli:main"
+ctf-tidy = "ctf_archive_bot.cli:legacy_main"
 
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["ctf_tidy"]
+packages = ["ctf_archive_bot"]

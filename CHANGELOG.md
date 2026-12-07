@@ -1,16 +1,16 @@
-## v1.0.5 (2026-12-06)
+## v1.1.0-dev.1 (2026-12-07)
 
-# Versioned maintenance records and release checks
+# Rename the project to CTF Archive Bot
 
-Maintainers can verify the project version, find its operating procedures and detect changes to archived evidence from a local checkout.
+The package, console entry point and Discord service now carry the ctf-archive-bot identity. The ctf-tidy command remains as a deprecated shim while the v1.1.0 feature work lands.
 
 ### Added
 
-- Added a single current release note, registered historical tags and documented the boundary between local archive data and Discord publication.
+- Added a deprecated ctf-tidy console entry point that prints a notice and forwards to the renamed CLI.
 
 ### Changed
 
-- The Python package and locked environment identify this documentation release. The project license is GPL-3.0-or-later.
+- Renamed the Python package from `ctf_tidy` to `ctf_archive_bot`, distribution and repository references to ctf-archive-bot, and the systemd unit to ctf-archive-bot.service.
 
 ### Fixed
 
@@ -22,14 +22,14 @@ Maintainers can verify the project version, find its operating procedures and de
 
 ### Tests
 
-- `uv run --frozen python -m unittest discover -s tests -v` passed all 30 existing application tests.
+- `python -m unittest discover -s tests -v` passed all 30 existing application tests in the local checkout.
 
 ### Verified
 
-- The version check and the documentation refresh/check passed in the local release checkout.
+- `python3 tools/version_code.py --check` and `python3 tools/docs/manage.py check` passed in the local checkout.
 
 ### Known limitations
 
-- Verification used temporary archives and local test fixtures. No live competition, workstation service or Discord integration was exercised.
+- Environment variable names, the runtime SQLite filename and the Docker artefacts are unchanged until the settings and packaging phases.
 
-**Version code/name: 1000500 / 1.0.5.**
+**Version code/name: 1009901 / 1.1.0-dev.1.**

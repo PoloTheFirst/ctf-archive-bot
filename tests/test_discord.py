@@ -8,11 +8,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 
-from ctf_tidy.archive import Challenge, encode, scan
-from ctf_tidy.bot import Bot
-from ctf_tidy.discord_sync import Publisher, card_payload, enroll_members, marker, title
-from ctf_tidy.picker import Picker
-from ctf_tidy.state import Store
+from ctf_archive_bot.archive import Challenge, encode, scan
+from ctf_archive_bot.bot import Bot
+from ctf_archive_bot.discord_sync import Publisher, card_payload, enroll_members, marker, title
+from ctf_archive_bot.picker import Picker
+from ctf_archive_bot.state import Store
 
 
 class DiscordTests(unittest.IsolatedAsyncioTestCase):
@@ -134,7 +134,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             yield SimpleNamespace(id=1)
         self.parent.guild.fetch_members = MagicMock(side_effect=roster)
         self.thread.fetch_members.return_value = []
-        with patch("ctf_tidy.bot.reconcile", return_value=result):
+        with patch("ctf_archive_bot.bot.reconcile", return_value=result):
             await Bot.refresh(bot, interaction)
             self.parent.guild.fetch_members.assert_not_called()
             bot.fetch_channel.assert_not_awaited()
@@ -177,7 +177,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             entries = {self.entry.key: self.entry}
             update = group.get_command("update")
             with patch.object(bot, "available", return_value={"4-current": self.parent}), \
-                    patch("ctf_tidy.bot.read_catalog", return_value=entries):
+                    patch("ctf_archive_bot.bot.read_catalog", return_value=entries):
                 await update.callback(update.binding, interaction)
             self.assertTrue(send.await_args.kwargs["ephemeral"])
             self.assertIsInstance(send.await_args.kwargs["view"], Picker)

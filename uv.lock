@@ -254,8 +254,8 @@ wheels = [
 ]
 
 [[package]]
-name = "ctf-discord-tidy-bot"
-version = "1.0.5"
+name = "ctf-archive-bot"
+version = "1.1.0.dev1"
 source = { editable = "." }
 dependencies = [
     { name = "discord-py" },

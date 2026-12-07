@@ -1,5 +1,6 @@
 import argparse
 import os
+import sys
 from pathlib import Path
 
 from .sync import exclusive, reconcile
@@ -23,7 +24,7 @@ def main():
     parser.add_argument("--local", action="store_true", help="skip the configured Git remote")
     args = parser.parse_args()
     repo = args.repo.resolve()
-    if not (repo / "pyproject.toml").is_file() or not (repo / "ctf_tidy").is_dir():
+    if not (repo / "pyproject.toml").is_file() or not (repo / "ctf_archive_bot").is_dir():
         parser.error("select the bot checkout with --repo")
     config = settings(repo)
     archive = Path(config.get("CTF_ARCHIVE", "~/Documents/challenge_archive")).expanduser().resolve()
@@ -48,6 +49,12 @@ def main():
     from .bot import Bot
     with exclusive(repo / ".runtime" / "bot.lock"):
         Bot(repo, archive, int(ident), current, remote, branch, publish, int(first)).run(token)
+
+
+def legacy_main():
+    print("ctf-tidy is deprecated; use ctf-archive-bot. The old name is removed in v2.0.0.",
+          file=sys.stderr)
+    main()
 
 
 if __name__ == "__main__":

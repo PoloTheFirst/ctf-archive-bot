@@ -1,4 +1,4 @@
-# CTF Discord Tidy Bot
+# CTF Archive Bot
 
 Run this bot on the workstation that holds your challenge archive. The bot scans numbered folders in `~/Documents/challenge_archive/` from `4-bi0sCTF` onward and organizes new challenges into threads in the corresponding competition channel. A server manager can also run `/ctf refresh` to reconcile the catalog with GitHub and recheck memberships. Teammates use `/ctf update` to update a challenge from a private Discord form.
 
@@ -30,8 +30,8 @@ Set the following values in the local `.env` file. Values are plain text, one as
 Choose a remote and branch the workstation can read. Publishing also requires Git push access. A personal installation can use a fork. Run the following from the checkout to preview the local catalog and start the Discord connection.
 
 ```sh
-.venv/bin/ctf-tidy catalog --local
-.venv/bin/ctf-tidy run
+.venv/bin/ctf-archive-bot catalog --local
+.venv/bin/ctf-archive-bot run
 ```
 
 Keep the bot running on the archive workstation. The configured competition uses its existing channel. Each other competition gets a sibling channel of the same type, in the same category with the same permission overwrites. After publishing, the bot checks unfinished challenge threads against the server roster. It adds missing members who can view the parent channel, including bot accounts, and restores archived threads to their previous state. Repeating refresh picks up new arrivals and retries failed additions. Text channels get a starter message and public thread per challenge. Forum channels get one post per challenge.
@@ -94,7 +94,7 @@ Refresh reads the configured Git branch into a temporary checkout and merges cat
 
 The command then creates missing threads and updates changed starter messages. Repeating it keeps the recorded solve status. Interrupted uploads can be retried using the stored message ID or the bot's marker on the starter. A server manager can read the posted, updated, unchanged and failure counts in the private command response.
 
-To reconcile the catalog without posting to Discord, run `.venv/bin/ctf-tidy catalog`. To run the offline tests, use `.venv/bin/python -m unittest discover -s tests -v`.
+To reconcile the catalog without posting to Discord, run `.venv/bin/ctf-archive-bot catalog`. To run the offline tests, use `.venv/bin/python -m unittest discover -s tests -v`.
 
 
 ## Quick Commands

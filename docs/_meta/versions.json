@@ -100,7 +100,27 @@
       },
       "authorable": true,
       "evidence": "Configured release identity."
+    },
+    {
+      "id": "1.1.0-dev.1",
+      "versionName": "1.1.0-dev.1",
+      "versionCode": 1009901,
+      "root": "docs/history/bot/v1.1.0-dev.1",
+      "documentKey": "bot-1.1.0-dev.1-code1009901",
+      "documentTrack": "bot",
+      "documentCategories": {
+        "development": "development",
+        "authentication": "authentication",
+        "documentation": "documentation",
+        "policies": "policies",
+        "qa": "qa",
+        "bugfix": "bugfix",
+        "release": "release",
+        "publication": "publication"
+      },
+      "authorable": true,
+      "evidence": "Working tree on release/v1.1.0."
     }
   ],
-  "current": "1.0.5"
+  "current": "1.1.0-dev.1"
 }

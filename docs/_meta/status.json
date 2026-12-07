@@ -1,17 +1,17 @@
 {
-  "reviewedOn": "2026-12-06",
+  "reviewedOn": "2026-12-07",
   "timeZone": "Asia/Hong_Kong",
   "facts": [
     {
       "subject": "Current release",
-      "value": "CTF Discord Tidy Bot 1.0.5 adopts the shared release and documentation checks."
+      "value": "CTF Archive Bot 1.1.0-dev.1 is the rename phase: package ctf_archive_bot, entry point ctf-archive-bot, unit ctf-archive-bot.service, with a deprecated ctf-tidy shim."
     },
     {
       "subject": "Local verification",
-      "value": "30 existing synthetic application tests passed in this checkout. All external package versions in the lockfile were preserved."
+      "value": "30 existing application tests, the version check and the documentation check passed in this checkout; uv.lock was relocked offline for the new name and version."
     }
   ],
   "nextSteps": [
-    "Review the local release branch before any publication or deployment."
+    "The v1.1.0 feature phases (settings, presets, alarms, packaging, Control API) follow on release/v1.1.0."
   ]
 }

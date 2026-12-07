@@ -10,11 +10,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 
-from ctf_tidy.archive import Handout, challenge_id, read_catalog
-from ctf_tidy.discord_sync import Publisher
-from ctf_tidy.state import Store
-from ctf_tidy.sync import reconcile
-from ctf_tidy.watch import ArchiveWatcher, PACKAGE, releases, send_package
+from ctf_archive_bot.archive import Handout, challenge_id, read_catalog
+from ctf_archive_bot.discord_sync import Publisher
+from ctf_archive_bot.state import Store
+from ctf_archive_bot.sync import reconcile
+from ctf_archive_bot.watch import ArchiveWatcher, PACKAGE, releases, send_package
 
 
 class WatchTests(unittest.IsolatedAsyncioTestCase):
@@ -264,7 +264,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.uploads, [(PACKAGE, b"file")])
 
     async def test_baseline_and_offline_arrivals(self):
-        from ctf_tidy.archive import Challenge
+        from ctf_archive_bot.archive import Challenge
         ident = Challenge(("4-event", "misc", "New"), "", ()).identifier
         self.store.reserve(22, ident)
         self.store.checkpoint(22, ident, message=33, signature="existing")

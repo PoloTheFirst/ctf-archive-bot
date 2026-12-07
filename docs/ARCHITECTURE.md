@@ -1,4 +1,4 @@
-# CTF Discord Tidy Bot architecture
+# CTF Archive Bot architecture
 
 ## System Overview
 

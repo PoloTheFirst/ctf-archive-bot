@@ -7,11 +7,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 
-from ctf_tidy.archive import Challenge, encode
-from ctf_tidy.bot import Bot
-from ctf_tidy.discord_sync import Publisher
-from ctf_tidy.state import Store
-from ctf_tidy.thread_status import ThreadStatusSync
+from ctf_archive_bot.archive import Challenge, encode
+from ctf_archive_bot.bot import Bot
+from ctf_archive_bot.discord_sync import Publisher
+from ctf_archive_bot.state import Store
+from ctf_archive_bot.thread_status import ThreadStatusSync
 
 
 class ThreadStatusTests(unittest.IsolatedAsyncioTestCase):

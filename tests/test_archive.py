@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ctf_tidy.archive import competition_order, decode, encode
-from ctf_tidy.sync import reconcile
+from ctf_archive_bot.archive import competition_order, decode, encode
+from ctf_archive_bot.sync import reconcile
 
 
 def git(directory, *args):

@@ -1,9 +1,9 @@
 schema_version: 1
 project:
-  id: "ctf-discord-tidy-bot"
-  name: "CTF Discord Tidy Bot"
+  id: "ctf-archive-bot"
+  name: "CTF Archive Bot"
   lifecycle: active
-  github: "PoloTheFirst/ctf-discord-tidy-bot"
+  github: "PoloTheFirst/ctf-archive-bot"
 blueprint:
   archetype: "bots-and-automation"
   tier: "public-oss"
@@ -20,7 +20,7 @@ docs:
 drift_rules:
   - id: core-implementation
     code:
-      - ":(glob)src/**"
+      - ":(glob)ctf_archive_bot/**"
     docs:
       - "README.md"
       - "docs/ARCHITECTURE.md"
