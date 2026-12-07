@@ -16,6 +16,7 @@ class PullConfig(Payload):
     scope: Literal["unfinished", "all", "thread"] = "unfinished"
     preset: str | None = Field(default=None, max_length=80)
     thread: int | None = None
+    dry_run: bool = False
 
     @field_validator("members")
     @classmethod
