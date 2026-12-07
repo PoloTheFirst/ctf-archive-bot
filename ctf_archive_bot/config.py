@@ -49,6 +49,7 @@ class Settings:
     thread_log_limit: int
     features: frozenset
     package_ttl_hours: int = 168
+    broadcast_channels: tuple[int, ...] = ()
     runtime_override: Path | None = None
     allow_fresh_state: bool = False
 
@@ -116,9 +117,25 @@ def load(repo, local=False):
         thread_log_limit=_integer(raw, "CTF_ARCHIVE_BOT_THREAD_LOG_LIMIT", 5000, minimum=1),
         features=selected,
         package_ttl_hours=_integer(raw, "CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS", 168, minimum=1),
+        broadcast_channels=_channels(_value(raw, "CTF_ARCHIVE_BOT_BROADCAST_CHANNELS", "")),
         runtime_override=runtime_override,
         allow_fresh_state=_value(raw, "CTF_ARCHIVE_BOT_ALLOW_FRESH_STATE", "0").lower() in TRUTHY,
     )
+
+
+def _channels(text):
+    """Comma-separated channel ids; an unreadable entry is a configuration error."""
+    ids = []
+    for item in [part.strip() for part in (text or "").split(",") if part.strip()]:
+        try:
+            value = int(item)
+        except ValueError:
+            raise ConfigError(f"CTF_ARCHIVE_BOT_BROADCAST_CHANNELS has a non-numeric entry: {item}") from None
+        if value <= 0:
+            raise ConfigError("CTF_ARCHIVE_BOT_BROADCAST_CHANNELS must hold positive channel ids")
+        if value not in ids:
+            ids.append(value)
+    return tuple(ids)
 
 
 def require_bot(settings):

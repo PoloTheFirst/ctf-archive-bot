@@ -220,7 +220,27 @@
       },
       "authorable": true,
       "evidence": "Working tree on fix/v1.2.2-version after the deployed 1.2.1 answered /health with the 1.2.0 identity."
+    },
+    {
+      "id": "1.3.0",
+      "versionName": "1.3.0",
+      "versionCode": 1030000,
+      "root": "docs/history/bot/v1.3.0",
+      "documentKey": "bot-1.3.0-code1030000",
+      "documentTrack": "bot",
+      "documentCategories": {
+        "development": "development",
+        "authentication": "authentication",
+        "documentation": "documentation",
+        "policies": "policies",
+        "qa": "qa",
+        "bugfix": "bugfix",
+        "release": "release",
+        "publication": "publication"
+      },
+      "authorable": true,
+      "evidence": "Working tree on fix/v1.2.2-version after the deployed 1.2.1 answered /health with the 1.2.0 identity."
     }
   ],
-  "current": "1.2.2"
+  "current": "1.3.0"
 }

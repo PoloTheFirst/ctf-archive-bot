@@ -6,6 +6,7 @@ and the bot creates them on its event-loop thread.
 import asyncio
 import base64
 import binascii
+import collections
 import hashlib
 import hmac
 import json
@@ -19,6 +20,7 @@ import uuid
 from pathlib import Path
 from typing import Literal
 
+import discord
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
@@ -27,7 +29,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .archive import atomic_write, component
 from .alarms import end_alarm
-from .contracts import AlarmConfig, AlarmUpdate, DownloadConfig, Payload, PullConfig
+from .contracts import (AlarmConfig, AlarmUpdate, DownloadConfig, MessageConfig, Payload,
+                        PullConfig)
 from .migrations import SCHEMA_VERSION
 from .pull import PullPlan, eta_seconds
 from .version import API_VERSION, VERSION_CODE, __version__
@@ -39,8 +42,11 @@ DEFAULT_CODES = {400: "bad_request", 403: "forbidden", 404: "not_found", 405: "m
 BOT_UNIT = "ctf-archive-bot.service"
 THREAD_CAP = 1000
 TICKET_TTL = 300
-CAPABILITIES = ("alarms", "archives", "ingest", "manifest", "meta", "metadata", "package", "pull",
-                "sync", "tickets")
+CAPABILITIES = ("alarms", "archives", "ingest", "manifest", "messages", "meta", "metadata", "package",
+                "pull", "sync", "tickets")
+BROADCAST_LIMIT = 10
+BROADCAST_WINDOW = 60
+MASS_MENTIONS = ("@everyone", "@here")
 
 
 class BundleFile(Payload):
@@ -380,6 +386,25 @@ def _ingest(settings, bundle):
     return {"written": written, "skipped": skipped}
 
 
+def _broadcast_channels(settings):
+    """The allow-list this process may post into; empty means the feature is off."""
+    return tuple(int(item) for item in getattr(settings, "broadcast_channels", ()))
+
+
+def _rate_allows(state, now=None, limit=BROADCAST_LIMIT, window=BROADCAST_WINDOW):
+    """A coarse per-process guard; one operator cannot outrun ten broadcasts a minute."""
+    stamps = getattr(state, "broadcast_stamps", None)
+    if stamps is None:
+        stamps = state.broadcast_stamps = collections.deque()
+    moment = time.monotonic() if now is None else now
+    while stamps and moment - stamps[0] >= window:
+        stamps.popleft()
+    if len(stamps) >= limit:
+        return False
+    stamps.append(moment)
+    return True
+
+
 def create_app(bot):
     """Build the Control API around a live bot. Starting and stopping the server stays with the caller."""
     app = FastAPI(title="ctf-archive-bot control API")
@@ -561,7 +586,8 @@ def create_app(bot):
     @api.get("/meta")
     async def meta():
         return {"api_version": API_VERSION, "bot_version": __version__, "version_code": VERSION_CODE,
-                "schema": SCHEMA_VERSION, "capabilities": list(CAPABILITIES)}
+                "schema": SCHEMA_VERSION, "capabilities": list(CAPABILITIES),
+                "broadcast": {"channels": list(_broadcast_channels(bot.settings))}}
 
     @api.get("/discord/metadata")
     async def discord_metadata(limit: int = 100, query: str = "", offset: int = 0):
@@ -581,6 +607,35 @@ def create_app(bot):
         app.state.tasks.add(task)
         task.add_done_callback(app.state.tasks.discard)
         return {"job_id": job_id}
+
+    @api.post("/messages")
+    async def send_message(config: MessageConfig):
+        """One prepared message to one allow-listed channel; never a mass mention."""
+        allowed = _broadcast_channels(bot.settings)
+        if not allowed:
+            raise _fail(400, "broadcast_disabled",
+                        "set CTF_ARCHIVE_BOT_BROADCAST_CHANNELS to enable sending")
+        if config.channel not in allowed:
+            raise _fail(400, "channel_not_allowed", "that channel is not on the broadcast allow-list")
+        text = config.content.strip()
+        if any(token in text.casefold() for token in MASS_MENTIONS):
+            raise _fail(400, "mass_mention_refused", "a broadcast may not mention everyone or here")
+        lookup = getattr(bot, "get_channel", None)
+        channel = lookup(config.channel) if callable(lookup) else None
+        if channel is None:
+            raise _fail(404, "channel_not_found", "the bot cannot see that channel")
+        view = {"channel": config.channel, "channel_name": str(getattr(channel, "name", "")),
+                "characters": len(text), "mentions": "none"}
+        if config.dry_run:
+            return {"dry_run": True, **view}
+        if not _rate_allows(app.state):
+            raise _fail(429, "rate_limited", f"at most {BROADCAST_LIMIT} broadcasts a minute")
+        try:
+            sent = await channel.send(content=text, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException as exc:
+            raise _fail(502, "send_failed", str(exc)[:200]) from None
+        bot.store.audit(0, "message.send", f"channel:{config.channel}", text[:500])
+        return {**view, "message_id": int(getattr(sent, "id", 0)), "sent_at": int(time.time())}
 
     @downloads_api.get("/archives/{job_id}/download")
     async def download_archive(job_id: str):
