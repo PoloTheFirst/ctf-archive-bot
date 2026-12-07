@@ -1,1 +1,1 @@
-1.1.0 is ready for publication. 94 application tests, the version check and the documentation check passed locally on release/v1.1.0; the Control API and crawler ingest were exercised with headless tests.
+1.1.0 is published at PoloTheFirst/ctf-archive-bot and deployed to the live Discord bot on the workstation; 94 application tests, the version check and the documentation check passed on release/v1.1.0.
