@@ -4,14 +4,14 @@
   "facts": [
     {
       "subject": "Current release",
-      "value": "CTF Archive Bot 1.2.1 (code 1020100) adds the runtime-state contract: CTF_ARCHIVE_BOT_RUNTIME points a checkout at existing state, and a start with no archive.sqlite3 is refused with exit 2 unless CTF_ARCHIVE_BOT_ALLOW_FRESH_STATE=1."
+      "value": "CTF Archive Bot 1.2.2 (code 1020200) reports its shipped identity from ctf_archive_bot/version.py and makes the release gate read that module, so a half-finished bump fails the check instead of shipping a bot that answers with the previous version."
     },
     {
       "subject": "Local verification",
-      "value": "127 application tests, the version check and the documentation check passed in this worktree; a fresh checkout without state exits 2 and creates no runtime directory."
+      "value": "131 application tests, the version check and the documentation check pass; setting the module back to 1.2.0 makes the version check exit 1 with both mismatches named."
     }
   ],
   "nextSteps": [
-    "Review fix/v1.2.1-runtime, then publish it and restart the user unit so the guard protects the deployed checkout."
+    "None open: 1.2.2 is the released identity."
   ]
 }
