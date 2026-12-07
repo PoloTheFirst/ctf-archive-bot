@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "fingerprint": "ba0fa0be90e2602fccc6cdae4028c65552c9b73f754e451fddc0a66528b64b52",
+  "fingerprint": "01c7d16d66e9481f7da30bc7952b9129551e82383c8ce72ba640825a88cd5cd8",
   "files": [
     {
       "version": "current-source",
@@ -112,8 +112,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/_meta/status.json",
-      "sha256": "4473a5b0de74453012721e7790c1cf20e8b837e3ca8b43f928542c98ac13a4cc",
-      "bytes": 700
+      "sha256": "315b0d59f4d19af767ac8ebfa5e7d5e9352f214dbbeb05afc3edb963a5623372",
+      "bytes": 760
     },
     {
       "version": "current-source",

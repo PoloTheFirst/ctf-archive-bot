@@ -4,14 +4,14 @@
   "facts": [
     {
       "subject": "Current release",
-      "value": "CTF Archive Bot 1.2.0 (code 1020000) adds the console linkage delta: release metadata, Discord metadata, alarm run/end/update, a triggered sync, one-shot download tickets, package manifests, artifact digests, package retention and a pull dry-run preview."
+      "value": "CTF Archive Bot 1.2.1 (code 1020100) adds the runtime-state contract: CTF_ARCHIVE_BOT_RUNTIME points a checkout at existing state, and a start with no archive.sqlite3 is refused with exit 2 unless CTF_ARCHIVE_BOT_ALLOW_FRESH_STATE=1."
     },
     {
       "subject": "Local verification",
-      "value": "116 application tests, the version check and the documentation check passed in this worktree."
+      "value": "127 application tests, the version check and the documentation check passed in this worktree; a fresh checkout without state exits 2 and creates no runtime directory."
     }
   ],
   "nextSteps": [
-    "Review feat/v1.2.0-delta, then publish and deploy it before the console starts rendering the new surface."
+    "Review fix/v1.2.1-runtime, then publish it and restart the user unit so the guard protects the deployed checkout."
   ]
 }
