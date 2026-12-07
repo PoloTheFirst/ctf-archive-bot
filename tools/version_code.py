@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Compute the BCM release identity and verify the repository's configured version."""
 import argparse
+import ast
 import json
 import re
 import sys
@@ -9,6 +10,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
+SOURCE_VERSION = "ctf_archive_bot/version.py"
 VERSION = re.compile(
     r"v?(?P<name>(?P<major>0|[1-9][0-9]{0,3})\.(?P<minor>0|[1-9][0-9]?)"
     r"\.(?P<patch>0|[1-9][0-9]?)(?:-dev\.(?P<dev>[1-9][0-9]?))?)"
@@ -51,6 +53,21 @@ def configured_version(root: Path, *, read=None) -> tuple[str, int]:
     if any(version != versions[0] for version in versions[1:]):
         raise ValueError("Version sources disagree")
     return versions[0]
+
+
+def module_version(text: str) -> tuple[str, int]:
+    """Read the release constants from source instead of importing the package."""
+    values = {}
+    for node in ast.parse(text).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            if node.targets[0].id in {"__version__", "VERSION_CODE"}:
+                values[node.targets[0].id] = ast.literal_eval(node.value)
+    missing = {"__version__", "VERSION_CODE"} - set(values)
+    if missing:
+        raise ValueError(f"missing {', '.join(sorted(missing))}")
+    if not isinstance(values["__version__"], str) or type(values["VERSION_CODE"]) is not int:
+        raise ValueError("__version__ must be a string and VERSION_CODE an integer")
+    return values["__version__"], values["VERSION_CODE"]
 
 
 def check_changelog(text: str, name: str, code: int) -> list[str]:
@@ -116,6 +133,19 @@ def version_errors(root: Path, *, read=None, include_changelog=True) -> list[str
         name, code = configured_version(root, read=read)
         errors = [f"{rel}: expected version {name}, found {value!r}"
                   for rel, value in manifest_versions(read) if value != name]
+        source = read(SOURCE_VERSION)
+        if source is None:
+            errors.append(f"{SOURCE_VERSION}: missing")
+        else:
+            try:
+                found_name, found_code = module_version(source)
+            except (SyntaxError, ValueError) as exc:
+                errors.append(f"{SOURCE_VERSION}: {exc}")
+            else:
+                if found_name != name:
+                    errors.append(f"{SOURCE_VERSION}: expected version {name}, found {found_name!r}")
+                if found_code != code:
+                    errors.append(f"{SOURCE_VERSION}: expected version code {code}, found {found_code!r}")
         registry = json.loads(read("docs/_meta/versions.json") or "{}")
         active = [entry for entry in registry["versions"] if entry["id"] == name]
         if (registry["current"] != name or len(active) != 1 or active[0]["versionName"] != name
