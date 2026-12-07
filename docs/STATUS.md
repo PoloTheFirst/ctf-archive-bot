@@ -7,11 +7,11 @@ Reviewed 2026-12-08 (Asia/Hong_Kong).
 
 ## Current release
 
-CTF Archive Bot 1.2.0 (code 1020000) adds the console linkage delta: release metadata, Discord metadata, alarm run/end/update, a triggered sync, one-shot download tickets, package manifests, artifact digests and package retention.
+CTF Archive Bot 1.2.0 (code 1020000) adds the console linkage delta: release metadata, Discord metadata, alarm run/end/update, a triggered sync, one-shot download tickets, package manifests, artifact digests, package retention and a pull dry-run preview.
 
 ## Local verification
 
-114 application tests, the version check and the documentation check passed in this worktree.
+116 application tests, the version check and the documentation check passed in this worktree.
 
 ## Next steps
 

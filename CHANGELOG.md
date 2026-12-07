@@ -16,6 +16,8 @@ Version 1.2.0 closes the gap between the public bot and the private workstation 
 - Added `GET /api/v1/archives/{job_id}/manifest` and persisted `artifact_sha256` and `artifact_bytes` on archive jobs.
 - Added `POST /api/v1/archives`, the console package request, and advertised the `package` capability; the job is queued on the downloader without a Discord interaction.
 - Added package retention at startup and after each package job, governed by `CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS` (default 168).
+- Added `dry_run` to `POST /api/v1/pull`: the preview resolves the plan and answers `200` with the event, scope, mode, challenge count, member count and ETA, queues no job and saves no preset, so an empty resolution is a `200` preview with `challenges: 0`;
+  a `save` or `both` dry run does not require a preset, because nothing is persisted.
 
 ### Changed
 
@@ -36,8 +38,8 @@ Version 1.2.0 closes the gap between the public bot and the private workstation 
 
 ### Tests
 
-- `uv run --frozen python -m unittest discover -s tests -v` passed all 114 application tests.
-- Added coverage for the metadata routes, partial alarm updates and cancellation, sync/run/end transitions, a failing crawl, the package request through the downloader, digest persistence, the retention sweeper, ticket single-use and expiry, the manifest route, pull mode and thread handling, and an unauthenticated `/health` no-id and no-path check.
+- `uv run --frozen python -m unittest discover -s tests -v` passed all 116 application tests.
+- Added coverage for the metadata routes, partial alarm updates and cancellation, sync/run/end transitions, a failing crawl, the package request through the downloader, digest persistence, the retention sweeper, ticket single-use and expiry, the manifest route, pull mode and thread handling, dry-run pull previews, and an unauthenticated `/health` no-id and no-path check.
 
 ### Verified
 
