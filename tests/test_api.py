@@ -373,7 +373,9 @@ class ApiTests(unittest.TestCase):
         response = self.client.get("/api/v1/discord/metadata", headers=self.auth)
         self.assertEqual(response.status_code, 200)
         body = response.json()
-        self.assertEqual(set(body), {"channels", "categories", "roles", "members", "truncated"})
+        self.assertEqual(set(body), {"channels", "categories", "roles", "members",
+                                     "challenge_categories", "truncated"})
+        self.assertEqual(body["challenge_categories"], {})
         self.assertEqual(set(body["channels"][0]), {"id", "name", "type", "parent_id", "position"})
         self.assertEqual((body["channels"][0]["id"], body["channels"][0]["type"]),
                          (111111111111111111, "text"))
@@ -390,6 +392,24 @@ class ApiTests(unittest.TestCase):
                                 params={"limit": 1}).json()
         self.assertEqual(len(paged["members"]), 1)
         self.assertTrue(paged["truncated"])
+
+    def test_discord_metadata_reports_the_catalog_challenge_categories(self):
+        self.bot.pulls.catalog = lambda: {
+            ("4-example", "pwn", "warmup"): {},
+            ("4-example", "misc", "trivia"): {},
+            ("5-other", "web", "login"): {},
+        }
+        body = self.client.get("/api/v1/discord/metadata", headers=self.auth).json()
+        self.assertEqual(body["challenge_categories"],
+                         {"4-example": ["misc", "pwn"], "5-other": ["web"]})
+
+    def test_discord_metadata_survives_a_broken_catalog(self):
+        def explode():
+            raise ValueError("Malformed catalog")
+        self.bot.pulls.catalog = explode
+        response = self.client.get("/api/v1/discord/metadata", headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["challenge_categories"], {})
 
     def test_sync_runs_a_reconcile_job(self):
         self.bot.sync_now = AsyncMock(return_value={"changed": 2})

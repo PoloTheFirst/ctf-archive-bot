@@ -104,7 +104,7 @@ When `CTF_ARCHIVE_BOT_API_TOKEN` is set and the `api` feature is enabled, the bo
 | --- | --- |
 | `GET /health` | Unauthenticated liveness, schema and release identity, thread headroom, queue depth and listener snapshot |
 | `GET /api/v1/meta` | API version, bot version, version code, schema and capability list |
-| `GET /api/v1/discord/metadata` | Channels, categories, roles and a filtered, paginated member list |
+| `GET /api/v1/discord/metadata` | Channels, Discord categories, roles, a filtered, paginated member list, and `challenge_categories` (the catalog's event -> challenge-category vocabulary that a pull filter accepts) |
 | `POST /api/v1/pull` | Preview a pull plan with `dry_run`, or enqueue it |
 | `GET /api/v1/pull/{job_id}` | Read one background job |
 | `GET` / `POST /api/v1/alarms` | List or create event alarms |

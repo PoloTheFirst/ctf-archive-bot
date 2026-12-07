@@ -8,7 +8,7 @@ Version 1.2.0 closes the gap between the public bot and the private workstation 
 
 - Added `ctf_archive_bot/version.py` with one release identity for the API, the health route and the documentation checks.
 - Added `/api/v1/meta` with the API version, bot version, version code, schema version and a capability list.
-- Added `/api/v1/discord/metadata` with channels, categories, roles and a filtered, paginated member list.
+- Added `/api/v1/discord/metadata` with channels, categories, roles and a filtered, paginated member list, plus `challenge_categories` so a client can offer the catalog's own challenge-category vocabulary per event instead of guessing from Discord channel categories.
 - Added `PATCH` and `DELETE /api/v1/alarms/{alarm_id}` for partial alarm edits and one-way cancellation.
 - Added `POST /api/v1/alarms/{alarm_id}/run` and `POST /api/v1/alarms/{alarm_id}/end` to crawl early and to close an event.
 - Added `POST /api/v1/sync`, which reconciles the catalog in a worker thread and records a `sync` job.
