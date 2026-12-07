@@ -1,6 +1,6 @@
 [project]
 name = "ctf-archive-bot"
-version = "1.1.0-dev.1"
+version = "1.1.0"
 license = "GPL-3.0-or-later"
 description = "A workstation-backed Discord challenge archive and status picker"
 requires-python = ">=3.11"
@@ -22,3 +22,8 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["ctf_archive_bot"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+]

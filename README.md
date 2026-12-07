@@ -1,6 +1,6 @@
 # CTF Archive Bot
 
-Run this bot on the workstation that holds your challenge archive. The bot scans numbered folders in `~/Documents/challenge_archive/` from `4-bi0sCTF` onward and organizes new challenges into threads in the corresponding competition channel. A server manager can also run `/ctf refresh` to reconcile the catalog with GitHub and recheck memberships. Teammates use `/ctf update` to update a challenge from a private Discord form.
+Run this bot on the workstation that holds your challenge archive. The bot scans numbered folders in `~/Documents/challenge_archive/` from `4-bi0sCTF` onward and organizes new challenges into threads in the corresponding competition channel. Teammates submit a flag with `/ctf submit`; the first confirmed flag moves the thread to its solved title. Server managers reconcile with `/ctf refresh`, package the archive with `/ctf download`, schedule reminders with `/ctf alarm set` and drive the Control API for the desktop console.
 
 ## Set up the workstation
 
@@ -12,20 +12,26 @@ cp -n .env.example .env
 chmod 600 .env
 ```
 
-In the Discord Developer Portal, create an application with a bot and install it in the competition server with the `bot` and `applications.commands` scopes. Give the bot View Channel, Manage Channels, Send Messages, Create Public Threads, Send Messages in Threads, Manage Threads, Embed Links, Attach Files and Read Message History. Enable **Server Members Intent** on the application’s Bot page so refresh can enumerate server members. [Discord Developer Portal](https://discord.com/developers/applications)
+In the Discord Developer Portal, create an application with a bot and install it in the competition server with the `bot` and `applications.commands` scopes. Give the bot View Channel, Manage Channels, Send Messages, Create Public Threads, Send Messages in Threads, Manage Threads, Embed Links, Attach Files, Read Message History, Bypass Slowmode and Mention Everyone. Enable **Server Members Intent** on the application's Bot page so refresh can enumerate server members. [Discord Developer Portal](https://discord.com/developers/applications)
 
-Set the following values in the local `.env` file. Values are plain text, one assignment per line. Environment variables take precedence.
+Set the following values in the local `.env` file. Values are plain text, one assignment per line. Environment variables take precedence, and the v1.0.x names stay valid as aliases when the new name is empty.
 
 | Setting | Value |
 | --- | --- |
-| `DISCORD_BOT_TOKEN` | Bot token from the application's Bot page |
-| `DISCORD_COMPETITION_CHANNEL_ID` | Existing text or forum channel for the current competition |
-| `CTF_CURRENT_COMPETITION` | Exact competition folder name assigned to that channel, such as `4-example` |
+| `CTF_ARCHIVE_BOT_TOKEN` | Bot token from the application's Bot page (legacy `DISCORD_BOT_TOKEN`) |
+| `CTF_ARCHIVE_BOT_CHANNEL_ID` | Existing text or forum channel for the current competition (legacy `DISCORD_COMPETITION_CHANNEL_ID`) |
+| `CTF_ARCHIVE_BOT_CURRENT_EVENT` | Exact competition folder name assigned to that channel, such as `4-example` (legacy `CTF_CURRENT_COMPETITION`) |
 | `CTF_FIRST_COMPETITION_NUMBER` | Earliest numbered competition scanned for the catalog, threads and enrollment. Defaults to `4`. |
 | `CTF_ARCHIVE` | Archive directory, default `~/Documents/challenge_archive` |
 | `CTF_GIT_REMOTE` | Name of a Git remote, usually `origin`. Leave empty for local-only operation. |
 | `CTF_PUBLISH_CATALOG` | Default `0` compares with GitHub. Setting `1` also publishes all catalog metadata to that branch on refresh. |
 | `CTF_GIT_BRANCH` | Catalog branch, default `main` |
+| `CTF_ARCHIVE_BOT_FEATURES` | `all` or a comma list of `submit,pull,download,alarm,api` |
+| `CTF_ARCHIVE_BOT_API_TOKEN` | Bearer and HMAC secret for the Control API. Empty disables `/api/v1`. |
+| `CTF_ARCHIVE_BOT_API_HOST` | Control API bind address, default `127.0.0.1` |
+| `CTF_ARCHIVE_BOT_API_PORT` | Control API port, default `8788` |
+| `CTF_ARCHIVE_BOT_THREAD_LOG` | `on` or `off`; the default for transcripts in packages |
+| `CTF_ARCHIVE_BOT_THREAD_LOG_LIMIT` | Messages captured per thread, default `5000` |
 
 Choose a remote and branch the workstation can read. Publishing also requires Git push access. A personal installation can use a fork. Run the following from the checkout to preview the local catalog and start the Discord connection.
 
@@ -34,15 +40,76 @@ Choose a remote and branch the workstation can read. Publishing also requires Gi
 .venv/bin/ctf-archive-bot run
 ```
 
-Keep the bot running on the archive workstation. The configured competition uses its existing channel. Each other competition gets a sibling channel of the same type, in the same category with the same permission overwrites. After publishing, the bot checks unfinished challenge threads against the server roster. It adds missing members who can view the parent channel, including bot accounts, and restores archived threads to their previous state. Repeating refresh picks up new arrivals and retries failed additions. Text channels get a starter message and public thread per challenge. Forum channels get one post per challenge.
+The `ctf-tidy` console script remains as a deprecated alias and prints a notice. Keep the bot running on the archive workstation. The configured competition uses its existing channel. Each other competition gets a sibling channel of the same type, in the same category with the same permission overwrites. After publishing, the bot checks unfinished challenge threads against the server roster. It adds missing members who can view the parent channel, including bot accounts, and restores archived threads to their previous state. Repeating refresh picks up new arrivals and retries failed additions. Text channels get a starter message and public thread per challenge. Forum channels get one post per challenge.
+
+## Commands
+
+| Command | Who | Effect |
+| --- | --- | --- |
+| `/ctf submit <challenge>` | thread participant | Opens the flag form and, after confirmation, records the solve and retitles the thread |
+| `/ctf writeup add <challenge>` | thread participant | Posts a Markdown write-up with up to five files for manager review |
+| `/ctf writeup accept <id>` | manager | Copies the write-up into the challenge folder and appends the manifest |
+| `/ctf writeup reject <id>` | manager | Deletes a staged write-up |
+| `/ctf flag show <challenge>` | manager | Reveals the stored flag in an ephemeral message; every reveal is audited |
+| `/ctf flag revert <challenge>` | manager | Returns the challenge to Unfinished and restores its thread title |
+| `/ctf mark <challenge> <state>` | manager | Corrects a status by hand; the change is audited |
+| `/ctf pull [preset]` | manager | Opens the pull form or replays a saved preset |
+| `/ctf presets list` / `delete` | manager | Manages saved pull rules |
+| `/ctf download` | manager | Packages the archive as a deterministic tar.gz |
+| `/ctf alarm set` / `list` / `cancel` | manager | Schedules event reminders |
+| `/ctf queue status` | manager | Lists queued and recent background jobs |
+| `/ctf refresh` / `status` / `update` | manager / anyone | Reconciles the archive, reports health and opens the picker |
+
+## Flag submissions and write-ups
+
+`/ctf submit` opens a modal with the flag and an optional note. The flag is never echoed in the channel. The confirmation card shows the challenge, the resolved status and a warning when the thread already has a confirmed flag; it expires after fifteen minutes.
+
+On confirm the bot stores the SHA-256 digest and an AES-GCM copy of the flag, records the submission, and renames the thread to `✅category - name` and archives it. Only a confirmed flag changes a thread status: a manual rename is audited and the recorded title is restored, because a rename does not record a solve. Write-ups are optional: `/ctf writeup add` stages Markdown plus up to five files (25 MB total) under `.runtime/inbox/`, posts it in the thread, and a manager accepts it into `writeups/writeup-<id>/` inside the challenge folder with a manifest entry.
+
+The flag key comes from `CTF_ARCHIVE_BOT_FLAG_KEY` when set; otherwise the bot creates `.runtime/flag.key` with mode 0600. When `cryptography` is unavailable the digest is still stored and the encrypted copy is skipped.
+
+## Pull rules
+
+`/ctf pull` opens a form with five fields: members (mentionable multi-select), categories (all or specific), mode (Existing threads now, Save as rule, Both), filter (Unfinished only, All including ✅☑️, Current thread only) and an optional preset name. The confirmation card shows the resolved member count, matched thread count, queue ETA and the filter. Confirming enqueues a serial job that adds members to the matching threads; the queue respects Discord rate limits and stops at 950 active threads per parent, well below the 1000-thread guild cap. The queue resumes unfinished jobs after a restart.
+
+## Archive packages
+
+`/ctf download` asks for the competition, the scope (unfinished or all) and whether to include thread transcripts. The bot builds the package in the background, reports progress in `/ctf queue status`, and uploads it to the channel when it fits the upload limit. The layout is:
+
+```text
+<event_slug>/manifest.json
+<event_slug>/<category>/<challenge>/README.md
+<event_slug>/<category>/<challenge>/thread_log.md
+<event_slug>/<category>/<challenge>/attachments/<file>
+```
+
+Builds are byte-for-byte reproducible for the same inputs and timestamp: tar members carry mtime 0, uid and gid 0, sorted names and fixed modes. The manifest records the generated timestamp, scope, per-file SHA-256 values and the thread id and title of each transcript. Thread transcripts are capped at `CTF_ARCHIVE_BOT_THREAD_LOG_LIMIT` messages; truncation is recorded in the manifest. Authors appear by display name and user IDs never appear.
+
+## Event alarms
+
+`/ctf alarm set` collects the event name, start time, announcement channel, an optional mention and the reminder offsets, then shows a confirmation card with **Sync scheduled event**, **Auto-crawl at T-0**, **Set end time**, **Save** and **Cancel**. Start times accept `YYYY-MM-DD HH:MM UTC`, explicit offsets such as `+08:00`, or a Unix timestamp. The scheduler checks active alarms every thirty seconds and fires each offset once, skipping offsets that passed before the alarm was created. T-0 auto-crawl is off by default; alarms alert only unless the toggle is enabled.
+
+## Control API
+
+When `CTF_ARCHIVE_BOT_API_TOKEN` is set and the `api` feature is enabled, the bot serves a local FastAPI application on `127.0.0.1:8788` (override with the host and port settings). Every `/api/v1` route requires `Authorization: Bearer <token>`; the ingest route also accepts an `X-CTF-Signature: sha256=<hex>` HMAC of the raw body. The desktop console uses this API instead of holding a Discord token.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /health` | Unauthenticated liveness, schema version and queue depth |
+| `POST /api/v1/pull` | Enqueue a pull plan from a validated configuration |
+| `GET /api/v1/pull/{job_id}` | Read one pull job |
+| `GET` / `POST /api/v1/alarms` | List or create event alarms |
+| `GET /api/v1/archives` | Recent archive jobs |
+| `GET /api/v1/archives/{job_id}/download` | Download a finished package |
+| `POST /api/v1/ingest/challenges` | Write a ChallengeBundle v1 into the archive |
 
 ## Automatic crawler releases
 
-Every 15 seconds the bot checks numbered competition folders in `~/Documents/challenge_archive/`, starting at `4-bi0sCTF` by default. It discovers later numbered competitions automatically. It waits for two matching file snapshots and uses the crawler's shared directory lock to avoid reading a release during an update. The final `README.md` identifies a ready challenge. The bot creates or recovers its thread, posts the crawler's original `attachments.tar.gz` inside it when present, and adds members who can view the parent channel while the challenge is unfinished. The category in the thread title comes from the challenge’s parent folder. Renaming that folder gives each challenge a fresh thread under the new category, starting as Unfinished. The old discussion stays in Discord. The picker, title-mark scan and member enrollment follow the current folder path. The configured competition uses its existing channel. Future competitions use their own sibling channels. Earlier competition directories stay outside the scan.
+Every 15 seconds the bot checks numbered competition folders in `~/Documents/challenge_archive/`, starting at `4-bi0sCTF` by default. It discovers later numbered competitions automatically. It waits for two matching file snapshots and uses the crawler's shared directory lock to avoid reading a release during an update. The final `README.md` identifies a ready challenge. The bot creates or recovers its thread, posts the crawler's original `attachments.tar.gz` inside it when present, and adds members who can view the parent channel while the challenge is unfinished. The category in the thread title comes from the challenge's parent folder. Renaming that folder gives each challenge a fresh thread under the new category, starting as Unfinished. The old discussion stays in Discord.
 
-Files that exceed the guild's single-upload limit are sent in numbered parts with the checksum and a reassembly command. Each uploaded part has a digest marker. After a disconnect or laptop restart the watcher rechecks Discord before sending a missing part or adding a member. The install adopts already-published challenges as its baseline and catches up on new releases that arrived while the bot was offline. Automatic delivery updates the workstation catalog locally.
+Files that exceed the guild's single-upload limit are sent in numbered parts with the checksum and a reassembly command. Each uploaded part has a digest marker. After a disconnect or laptop restart the watcher rechecks Discord before sending a missing part or adding a member. The install adopts already-published challenges as its baseline and catches up on new releases that arrived while the bot was offline.
 
-Run `/ctf status` to privately check the bot’s connection, archive watcher, pending challenges and latest archive and thread status scans. The laptop must be awake and connected for the Discord command to respond.
+Run `/ctf status` to privately check the bot's connection, archive watcher, pending challenges and latest archive and thread status scans.
 
 ## Laptop application
 
@@ -54,19 +121,17 @@ On a Linux desktop with GTK 4, PyGObject and the bot's systemd user service inst
 
 Open **CTF Archive Bot** from the applications menu. The window shows the Discord connection and archive watcher, opens the competition channel or archive folder, and starts or stops the existing service. Closing the window leaves the service running.
 
-## Update a challenge
+## Thread titles and the picker
 
-Open `/ctf update` and select **competition → category → challenge → status**. Competitions sort by their leading number in descending order, so `12-finals` appears before `4-qualifier`. Each menu has up to 25 choices per page and includes navigation for longer lists. The form shows the current status before you choose a new one. A member can update a competition if they can view its channel and send messages in its threads.
+`/ctf update` walks **competition → category → challenge** and opens the flag form for the chosen challenge. Competitions sort by their leading number in descending order, so `12-finals` appears before `4-qualifier`. Each menu has up to 25 choices per page and includes navigation for longer lists.
 
-| Selected status | Thread |
+| Status | Thread title |
 | --- | --- |
 | Unfinished | `category - challenge`, open |
 | Solved live | `✅category - challenge`, archived |
 | Upsolved | `☑️category - challenge`, archived |
 
-Teammates can also mark a challenge by adding ✅ (Solved live) or ☑️ (Upsolved) at the start of its Discord thread title. The bot saves the new status when it sees the rename and checks active and archived threads at startup and every five minutes to catch missed edits. The next time you select that challenge in `/ctf update`, the form shows the saved status. A manual mark preserves the thread’s name and archive setting.
-
-Both completed statuses stop automatic and manual-refresh enrollment. To reopen a challenge, select **Unfinished** in the form. It becomes eligible for enrollment on the next refresh. The bot stores status, channel bindings and starter message IDs in `.runtime/bot.sqlite3`. Back up this file with the workstation. Keep one bot process per checkout.
+Both completed statuses stop automatic and manual-refresh enrollment. Managers can reopen a challenge with `/ctf flag revert` or `/ctf mark`. The bot stores status, channel bindings, cards, submissions, presets, alarms and jobs in `.runtime/archive.sqlite3`. A v1.0.x `.runtime/bot.sqlite3` is copied once on first start. Back up this file with the workstation. Keep one bot process per checkout.
 
 ## What refresh copies
 
@@ -88,14 +153,11 @@ Use a numbered competition folder, followed by category and challenge. Spaces an
 | Local checkout under `.runtime/challenges/` | A byte-for-byte copy of each available challenge README under its original folder path |
 | Discord | The challenge prompt, a handout inventory when present, and size-eligible image or audio files explicitly linked from the prompt |
 
-The inventory covers top-level competition packages (`.tar.gz`, `.tgz`, `.zip`, `.tar.xz`, `.tar.bz2`, `.7z`) and supported image or audio files. Manual refresh and the watcher build the same inventory. A change to a supported file updates the challenge card after it settles. Both wait for a finished README and any official bundle referenced in it. A manual refresh during a crawler update reports which competition is busy and can be retried. The automatic watcher uploads the configured crawler’s official handout bundle into its challenge thread. Personal scripts, nested working directories, browser captures and writeups are outside the import. A challenge with an empty README still gets a thread. Long prompts use a preview and a Markdown attachment when the prompt fits the guild's upload limit. Linked media share an upload budget equal to that limit.
+The inventory covers top-level competition packages (`.tar.gz`, `.tgz`, `.zip`, `.tar.xz`, `.tar.bz2`, `.7z`) and supported image or audio files. Manual refresh and the watcher build the same inventory. A change to a supported file updates the challenge card after it settles. Both wait for a finished README and any official bundle referenced in it. A manual refresh during a crawler update reports which competition is busy and can be retried. The automatic watcher uploads the configured crawler's official handout bundle into its challenge thread. Personal scripts, nested working directories, browser captures and writeups are outside the import. A challenge with an empty README still gets a thread. Long prompts use a preview and a Markdown attachment when the prompt fits the guild's upload limit. Linked media share an upload budget equal to that limit.
 
-Refresh reads the configured Git branch into a temporary checkout and merges catalog entries by their full three-part path into `.runtime/catalog.json`. The public repository starts with an empty catalog. To publish the merged catalog, enable `CTF_PUBLISH_CATALOG=1` on the workstation. This makes the names, filenames, sizes and hashes listed above visible to everyone who can read that repository. A changed catalog gets its own commit. The device supplies the current version for challenges it holds. The catalog can retain GitHub-only and historical entries. Discord publication requires a ready challenge at the exact local competition, category and challenge path. An unavailable archive or failed Git operation stops Discord publication for that refresh. A concurrent Git push can be retried by running refresh again.
-
-The command then creates missing threads and updates changed starter messages. Repeating it keeps the recorded solve status. Interrupted uploads can be retried using the stored message ID or the bot's marker on the starter. A server manager can read the posted, updated, unchanged and failure counts in the private command response.
+Refresh reads the configured Git branch into a temporary checkout and merges catalog entries by their full three-part path into `.runtime/catalog.json`. The public repository starts with an empty catalog. To publish the merged catalog, enable `CTF_PUBLISH_CATALOG=1` on the workstation. This makes the names, filenames, sizes and hashes listed above visible to everyone who can read that repository.
 
 To reconcile the catalog without posting to Discord, run `.venv/bin/ctf-archive-bot catalog`. To run the offline tests, use `.venv/bin/python -m unittest discover -s tests -v`.
-
 
 ## Quick Commands
 

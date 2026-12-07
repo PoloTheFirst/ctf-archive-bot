@@ -10,6 +10,7 @@ from discord import app_commands
 from .alarms import Alarms, alarm_embed
 from .archive import atomic_write, competition_order, has_challenge_folder, read_catalog
 from .discord_sync import CHANNEL_TYPES, Publisher, clip, enroll_members, marked_status
+from .downloads import Downloads, DownloadModal
 from .picker import Picker
 from .pull import MODES, SCOPES, PullPlan, Pulls
 from .state import STATES, Store
@@ -41,6 +42,8 @@ class Bot(discord.Client):
         self.submissions = Submissions(self)
         self.pulls = Pulls(self)
         self.alarms = Alarms(self)
+        self.downloads = Downloads(self)
+        self.api = None
         self.tree = app_commands.CommandTree(self)
         self.tree.on_error = self.report_error
         self.online = False
@@ -58,7 +61,9 @@ class Bot(discord.Client):
         self.background = [asyncio.create_task(self.watcher.run()), asyncio.create_task(self.heartbeat()),
                            asyncio.create_task(self.thread_status.run(anchor.guild.id)),
                            self.pulls.queue.start(),
-                           asyncio.create_task(self.alarms.scheduler.run())]
+                           asyncio.create_task(self.alarms.scheduler.run()),
+                           self.downloads.start()]
+        await self.start_api()
     def register(self, guild):
         group = app_commands.Group(name="ctf", description="Competition challenge archive")
         group.command(name="refresh", description="Compare the archive with the catalog and publish challenges")(self.refresh)
@@ -94,7 +99,28 @@ class Bot(discord.Client):
         alarms.command(name="list", description="List active event alarms")(self.list_alarms)
         alarms.command(name="cancel", description="Cancel an event alarm")(self.cancel_alarm)
         group.add_command(alarms)
+        group.command(name="download", description="Package the archive as a tar.gz")(self.download)
         self.tree.add_command(group, guild=guild)
+
+    async def start_api(self):
+        settings = self.settings
+        if not (settings.feature("api") and settings.api_token):
+            return
+        try:
+            import uvicorn
+            from .api import create_app
+        except ImportError:
+            log.warning("The Control API needs fastapi and uvicorn; install the api extras")
+            return
+        try:
+            server = uvicorn.Server(uvicorn.Config(create_app(self), host=settings.api_host,
+                                                   port=settings.api_port, log_level="warning"))
+        except OSError:
+            log.exception("The Control API cannot bind %s:%s", settings.api_host, settings.api_port)
+            return
+        self.api = server
+        self.background.append(asyncio.create_task(server.serve()))
+        log.info("Control API listening on %s:%s", settings.api_host, settings.api_port)
 
     async def publish_commands(self):
         """Log in once, register the guild commands and leave without starting the bot."""
@@ -251,6 +277,12 @@ class Bot(discord.Client):
             return
         await interaction.response.send_message(
             f"Alarm {alarm_id} cancelled." if changed else "Alarm was not active.", ephemeral=True)
+
+    async def download(self, interaction):
+        if not self.manager(interaction):
+            await interaction.response.send_message("You need Manage Server or Manage Threads.", ephemeral=True)
+            return
+        await interaction.response.send_modal(DownloadModal(self.downloads, self.publisher.current))
 
     # --- submissions ---------------------------------------------------
     def manager(self, interaction):
@@ -420,6 +452,8 @@ class Bot(discord.Client):
             await interaction.response.send_message(message, ephemeral=True)
 
     async def close(self):
+        if self.api is not None:
+            self.api.should_exit = True
         for task in self.background:
             task.cancel()
         await asyncio.gather(*self.background, return_exceptions=True)

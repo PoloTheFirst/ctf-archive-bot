@@ -7,12 +7,12 @@ Reviewed 2026-12-07 (Asia/Hong_Kong).
 
 ## Current release
 
-CTF Archive Bot 1.1.0-dev.1 is the rename phase: package ctf_archive_bot, entry point ctf-archive-bot, unit ctf-archive-bot.service, with a deprecated ctf-tidy shim.
+CTF Archive Bot 1.1.0 (code 1010000) adds pull presets and queueing, flag-gated solve status, write-ups, event alarms, deterministic archive packages and the loopback Control API.
 
 ## Local verification
 
-30 existing application tests, the version check and the documentation check passed in this checkout; uv.lock was relocked offline for the new name and version.
+94 application tests, the version check and the documentation check passed in this checkout.
 
 ## Next steps
 
-1. The v1.1.0 feature phases (settings, presets, alarms, packaging, Control API) follow on release/v1.1.0.
+1. Publish release/v1.1.0, then deploy it to the live CachyOS workstation service and sync the Discord commands.

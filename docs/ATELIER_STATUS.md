@@ -1,1 +1,1 @@
-1.0.5 adopts BCM governance. 30 application tests passed locally. Review the local branch before publication.
+1.1.0 is ready for publication. 94 application tests, the version check and the documentation check passed locally on release/v1.1.0; the Control API and crawler ingest were exercised with headless tests.

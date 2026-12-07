@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "fingerprint": "30dbb4f47ce2681c780ffc47ed964801e7a34ce172e69ac7c15f343ac07cb6d6",
+  "fingerprint": "3b92d1b5ea8d7354c937f10b33f6c27145dbb9e482614d388a14069d79c264ca",
   "files": [
     {
       "version": "current-source",
@@ -29,8 +29,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "CHANGELOG.md",
-      "sha256": "3bd23d182694cbdc9bfa1d3853432f443f6af0e9a3a5ab2050da974036d2a263",
-      "bytes": 1055
+      "sha256": "17dc7917aa5376b65c37be194eaca413b433b2f9a4dbd6122a9e121db30421e4",
+      "bytes": 3400
     },
     {
       "version": "current-source",
@@ -39,8 +39,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "README.md",
-      "sha256": "2f766690dfa3ae5b869bbc7496ef26dcf28be84bdc887518066564700d0d1238",
-      "bytes": 10135
+      "sha256": "df0a06506091415a897f3f6fb9f017ed948d6a43bb638c0aa9bb2187bac18cab",
+      "bytes": 14917
     },
     {
       "version": "current-source",
@@ -60,8 +60,8 @@
       "note": "Existing document preserved during BCM migration.",
       "path": "docs/ARCHITECTURE.md",
       "originalPath": "docs/ARCHITECTURE.md",
-      "sha256": "6cf45ccfac7ae8f2416cec8f711621e622b34876dd0b0b8cd7891ed4ed99d4cc",
-      "bytes": 565
+      "sha256": "df76dbfb9fc7897b8282c714d564dac281014e2520ac2fb7d0be7e5760f22693",
+      "bytes": 5602
     },
     {
       "version": "current-source",
@@ -71,8 +71,8 @@
       "note": "Existing document preserved during BCM migration.",
       "path": "docs/ATELIER_STATUS.md",
       "originalPath": "docs/ATELIER_STATUS.md",
-      "sha256": "7d485084b79ef6dcb84c9d1f0bcadf77287e748ded5b085839d020b31a486356",
-      "bytes": 110
+      "sha256": "c40eac178a87c62f07bf6ac63a80c70d9dba5470b1067f337972ec16afdf2872",
+      "bytes": 205
     },
     {
       "version": "current-source",
@@ -84,6 +84,16 @@
       "originalPath": "docs/OPERATIONS.md",
       "sha256": "2fd9ec7b0dca4e38e0c731b35f90b24dd11722ca2fe59d23237213ecc5ffc82c",
       "bytes": 575
+    },
+    {
+      "version": "current-source",
+      "category": "reference",
+      "kind": "guide",
+      "frozen": false,
+      "note": "Maintained documentation/tooling",
+      "path": "docs/THIRD_PARTY.md",
+      "sha256": "9d43a383fec870ed5a4daf8d1d7d4f8cc4700e41478c2855b1e4925a9e4db4b3",
+      "bytes": 1540
     },
     {
       "version": "current-source",
@@ -102,8 +112,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/_meta/status.json",
-      "sha256": "55be477dcbbd873c5cfc1fc51da9618c0dd56de0b3e12d6561cbc27892d748fb",
-      "bytes": 676
+      "sha256": "54447f41e33a7fb87d0660ee0922ebd097645a83b8f9a889c19dd7af041be375",
+      "bytes": 628
     },
     {
       "version": "current-source",
@@ -112,8 +122,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/_meta/versions.json",
-      "sha256": "a9de2a1d23cafb08d7624fde68dfede60c1a21091ba0aa8fa930a2192b5f9465",
-      "bytes": 3624
+      "sha256": "e7815b7cc0962dd5fe54513cc0c37c8b826a1fa57eba831b8d04e326ea04f594",
+      "bytes": 4249
     },
     {
       "version": "current-source",
