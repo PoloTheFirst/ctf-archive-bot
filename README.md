@@ -32,6 +32,7 @@ Set the following values in the local `.env` file. Values are plain text, one as
 | `CTF_ARCHIVE_BOT_API_PORT` | Control API port, default `8788` |
 | `CTF_ARCHIVE_BOT_THREAD_LOG` | `on` or `off`; the default for transcripts in packages |
 | `CTF_ARCHIVE_BOT_THREAD_LOG_LIMIT` | Messages captured per thread, default `5000` |
+| `CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS` | Hours before a package under `.runtime/packages/` is deleted, default `168` |
 
 Choose a remote and branch the workstation can read. Publishing also requires Git push access. A personal installation can use a fork. Run the following from the checkout to preview the local catalog and start the Discord connection.
 
@@ -85,6 +86,8 @@ The flag key comes from `CTF_ARCHIVE_BOT_FLAG_KEY` when set; otherwise the bot c
 
 Builds are byte-for-byte reproducible for the same inputs and timestamp: tar members carry mtime 0, uid and gid 0, sorted names and fixed modes. The manifest records the generated timestamp, scope, per-file SHA-256 values and the thread id and title of each transcript. Thread transcripts are capped at `CTF_ARCHIVE_BOT_THREAD_LOG_LIMIT` messages; truncation is recorded in the manifest. Authors appear by display name and user IDs never appear.
 
+Finished jobs record the package path, its SHA-256 digest and byte count. `/api/v1/archives` exposes both values and `/api/v1/archives/{job_id}/manifest` reads the manifest without unpacking the archive on the client. Packages under `.runtime/packages/` are deleted after `CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS` (default 168), checked at startup and after every package job; the job row keeps its digest after the file is gone.
+
 ## Event alarms
 
 `/ctf alarm set` collects the event name, start time, announcement channel, an optional mention and the reminder offsets, then shows a confirmation card with **Sync scheduled event**, **Auto-crawl at T-0**, **Set end time**, **Save** and **Cancel**. Start times accept `YYYY-MM-DD HH:MM UTC`, explicit offsets such as `+08:00`, or a Unix timestamp. The scheduler checks active alarms every thirty seconds and fires each offset once, skipping offsets that passed before the alarm was created. T-0 auto-crawl is off by default; alarms alert only unless the toggle is enabled.
@@ -93,14 +96,24 @@ Builds are byte-for-byte reproducible for the same inputs and timestamp: tar mem
 
 When `CTF_ARCHIVE_BOT_API_TOKEN` is set and the `api` feature is enabled, the bot serves a local FastAPI application on `127.0.0.1:8788` (override with the host and port settings). Every `/api/v1` route requires `Authorization: Bearer <token>`; the ingest route also accepts an `X-CTF-Signature: sha256=<hex>` HMAC of the raw body. The desktop console uses this API instead of holding a Discord token.
 
+`GET /health` stays unauthenticated and carries only names, counters and the watcher snapshot: release identity, thread headroom and scan timestamps. Discord identifiers and the archive path appear in `/api/v1` responses only. A console that cannot attach a bearer header to a file download mints a ticket instead, valid for 300 seconds and for exactly one download of that job.
+
 | Route | Purpose |
 | --- | --- |
-| `GET /health` | Unauthenticated liveness, schema version and queue depth |
+| `GET /health` | Unauthenticated liveness, schema and release identity, thread headroom, queue depth and listener snapshot |
+| `GET /api/v1/meta` | API version, bot version, version code, schema and capability list |
+| `GET /api/v1/discord/metadata` | Channels, categories, roles and a filtered, paginated member list |
 | `POST /api/v1/pull` | Enqueue a pull plan from a validated configuration |
-| `GET /api/v1/pull/{job_id}` | Read one pull job |
+| `GET /api/v1/pull/{job_id}` | Read one background job |
 | `GET` / `POST /api/v1/alarms` | List or create event alarms |
-| `GET /api/v1/archives` | Recent archive jobs |
-| `GET /api/v1/archives/{job_id}/download` | Download a finished package |
+| `PATCH` / `DELETE /api/v1/alarms/{alarm_id}` | Edit an alarm in place or cancel it |
+| `POST /api/v1/alarms/{alarm_id}/run` | Crawl the alarm's matches now |
+| `POST /api/v1/alarms/{alarm_id}/end` | End the event now and mark the alarm complete |
+| `GET /api/v1/archives` | Recent archive jobs with their artifact digest and byte count |
+| `POST /api/v1/archives/{job_id}/ticket` | Mint a one-shot download ticket |
+| `GET /api/v1/archives/{job_id}/manifest` | Read the manifest inside a finished package |
+| `GET /api/v1/archives/{job_id}/download` | Download a finished package with a bearer header or a ticket |
+| `POST /api/v1/sync` | Run one catalog reconcile in a worker thread |
 | `POST /api/v1/ingest/challenges` | Write a ChallengeBundle v1 into the archive |
 
 ## Automatic crawler releases
