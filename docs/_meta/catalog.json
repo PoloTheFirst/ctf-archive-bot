@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "fingerprint": "01c7d16d66e9481f7da30bc7952b9129551e82383c8ce72ba640825a88cd5cd8",
+  "fingerprint": "aa88e31676cc49b0ff19c0c97b9f48c1903a46aa373eadce15cf6c249a35d0a1",
   "files": [
     {
       "version": "current-source",
@@ -29,8 +29,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "CHANGELOG.md",
-      "sha256": "5b3e9dd18affe080dede602a55692e78ec229075874cccb7e611669b09fb8891",
-      "bytes": 2637
+      "sha256": "cde2305222f2d557bb9985e3e36719f5bd5c46500615c8a8818a040ad5522b89",
+      "bytes": 2647
     },
     {
       "version": "current-source",
@@ -122,8 +122,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/_meta/versions.json",
-      "sha256": "b5ec05f2a1552656cf7df33bc6c0737a1055b738e070621f80fd4a116579a62e",
-      "bytes": 6075
+      "sha256": "eb2bb9930c0d711400fd3ef93a58fe0ac514200afe9af6bd80f0e224ebbc3ecd",
+      "bytes": 6744
     },
     {
       "version": "current-source",
@@ -283,8 +283,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "tools/version_code.py",
-      "sha256": "59f3ed436b2bf9da39ca456f92ca498ddfe7fdf08a3cdbb4b91e1184ab211cd3",
-      "bytes": 6383
+      "sha256": "ff6bcb37905f82a869f150cafe405617d8b3b05a2d0a20f362c9858a5ef37e20",
+      "bytes": 7893
     }
   ],
   "generated": [
