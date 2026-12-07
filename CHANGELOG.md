@@ -1,6 +1,6 @@
 ## v1.1.0 (2026-12-07)
 
-# Release CTF Archive Bot 1.1.0
+# Queued pulls, flag-gated statuses and a loopback Control API
 
 Version 1.1.0 turns the tidy bot into the archive bot: one Discord process owns thread lifecycle, queued pulls, flag-gated status changes, event alarms, deterministic archive packages and a loopback Control API for the crawler and the workstation console.
 
