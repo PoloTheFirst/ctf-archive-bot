@@ -33,6 +33,8 @@ Set the following values in the local `.env` file. Values are plain text, one as
 | `CTF_ARCHIVE_BOT_THREAD_LOG` | `on` or `off`; the default for transcripts in packages |
 | `CTF_ARCHIVE_BOT_THREAD_LOG_LIMIT` | Messages captured per thread, default `5000` |
 | `CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS` | Hours before a package under `.runtime/packages/` is deleted, default `168` |
+| `CTF_ARCHIVE_BOT_RUNTIME` | Absolute path holding `archive.sqlite3`; default `<checkout>/.runtime`. Point a new checkout at state that already exists instead of letting it rebuild Discord card state. |
+| `CTF_ARCHIVE_BOT_ALLOW_FRESH_STATE` | `1` permits a start where no database exists yet; without it the bot refuses to run and exits 2 |
 
 Choose a remote and branch the workstation can read. Publishing also requires Git push access. A personal installation can use a fork. Run the following from the checkout to preview the local catalog and start the Discord connection.
 
