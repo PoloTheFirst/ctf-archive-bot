@@ -13,3 +13,5 @@ Packages are written to `.runtime/packages/`. The downloader removes `.tar.gz` f
 ## Console hand-off
 
 `GET /api/v1/meta` reports the API version, bot version, version code and schema the console is talking to, together with the capability list. A client that cannot attach a bearer header to a file download mints a ticket with `POST /api/v1/archives/{job_id}/ticket` and redeems it once through `?ticket=` within 300 seconds.
+
+`POST /api/v1/archives` accepts `{event, scope, include_thread_log}`, resolves the competition's channel, queues an `archive` job on the downloader and returns `202 {job_id}`; no Discord interaction is involved. A manual crawl that fails for an infrastructure reason answers `502 crawl_failed` with the error text, while `409 no_matches` is kept for an alarm that genuinely resolves to no challenges.

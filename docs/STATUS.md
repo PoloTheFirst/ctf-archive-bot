@@ -11,7 +11,7 @@ CTF Archive Bot 1.2.0 (code 1020000) adds the console linkage delta: release met
 
 ## Local verification
 
-111 application tests, the version check and the documentation check passed in this worktree.
+114 application tests, the version check and the documentation check passed in this worktree.
 
 ## Next steps
 

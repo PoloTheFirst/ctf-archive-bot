@@ -89,10 +89,13 @@ class Downloads:
             return []
 
     async def enqueue(self, interaction, event, scope, thread_log):
+        return self.enqueue_request(event, scope, thread_log, interaction.guild_id,
+                                    interaction.channel_id, interaction.user.id)
+
+    def enqueue_request(self, event, scope, thread_log, guild, channel, actor=0):
         job_id = uuid.uuid4().hex[:12]
         config = json.dumps({"event": event, "scope": scope, "thread_log": bool(thread_log)})
-        self.bot.store.create_job(job_id, "archive", interaction.guild_id, interaction.channel_id,
-                                  interaction.user.id, config)
+        self.bot.store.create_job(job_id, "archive", guild, channel, actor, config)
         self.items.put_nowait(job_id)
         return job_id
 

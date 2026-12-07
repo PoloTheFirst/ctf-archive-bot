@@ -1,5 +1,5 @@
 
-import asyncio, hashlib, json, os, pathlib, tempfile, time, unittest
+import asyncio, hashlib, json, os, pathlib, sqlite3, tempfile, time, unittest
 from types import SimpleNamespace
 
 from ctf_archive_bot.downloads import Downloads, sweep_packages
@@ -55,6 +55,36 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(manifest["scope"], "all")
         self.assertEqual(job.artifact_sha256, hashlib.sha256(artifact.read_bytes()).hexdigest())
         self.assertEqual(job.artifact_bytes, artifact.stat().st_size)
+
+    def test_the_console_can_request_a_package_end_to_end(self):
+        from fastapi.testclient import TestClient
+        from ctf_archive_bot.api import create_app
+        self.store.db.close()
+        self.store.db = sqlite3.connect(str(self.root / "bot.sqlite3"), timeout=30,
+                                        check_same_thread=False)
+        self.addCleanup(self.store.db.close)
+        self.store.bind(1, self.key[0], 2)
+        self.bot.guilds = [SimpleNamespace(id=1)]
+        self.bot.settings.api_token = "secret"
+        self.bot.downloads = self.downloads
+        client = TestClient(create_app(self.bot))
+        self.addCleanup(client.close)
+        auth = {"Authorization": "Bearer secret"}
+        response = client.post("/api/v1/archives",
+                               json={"event": self.key[0], "scope": "all"}, headers=auth)
+        self.assertEqual(response.status_code, 202)
+        job_id = response.json()["job_id"]
+        queued = self.store.job(job_id)
+        self.assertEqual((queued.kind, queued.state, queued.channel), ("archive", "queued", 2))
+        asyncio.run(self.downloads.execute(job_id))
+        done = self.store.job(job_id)
+        self.assertEqual(done.state, "done")
+        artifact = pathlib.Path(done.artifact)
+        jobs = client.get("/api/v1/archives", headers=auth).json()["jobs"]
+        entry = next(job for job in jobs if job["id"] == job_id)
+        self.assertEqual(entry["kind"], "archive")
+        self.assertEqual(entry["artifact_sha256"], hashlib.sha256(artifact.read_bytes()).hexdigest())
+        self.assertEqual(entry["artifact_bytes"], artifact.stat().st_size)
 
     def test_sweep_packages_removes_only_expired_packages(self):
         packages = self.root / "runtime" / "packages"

@@ -293,7 +293,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 202)
         self.assertEqual(response.json(), {"job_id": "crawl-1"})
         self.assertEqual(crawl.await_args.args[0].id, alarm_id)
-        self.assertEqual(crawl.await_args.kwargs, {"force": True})
+        self.assertEqual(crawl.await_args.kwargs, {"force": True, "raise_errors": True})
         crawl.return_value = None
         empty = self.client.post(f"/api/v1/alarms/{alarm_id}/run", headers=self.auth)
         self.assertEqual((empty.status_code, empty.json()["error"]), (409, "no_matches"))
@@ -301,6 +301,35 @@ class ApiTests(unittest.TestCase):
         unavailable = self.client.post(f"/api/v1/alarms/{alarm_id}/run", headers=self.auth)
         self.assertEqual((unavailable.status_code, unavailable.json()["error"]),
                          (503, "alarm_scheduler_unavailable"))
+
+    def test_alarm_run_reports_a_crawl_failure(self):
+        alarm_id = self.create_alarm()
+        crawl = AsyncMock(side_effect=RuntimeError("discord is down"))
+        self.bot.alarms = SimpleNamespace(scheduler=SimpleNamespace(start_crawl=crawl))
+        response = self.client.post(f"/api/v1/alarms/{alarm_id}/run", headers=self.auth)
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json(), {"error": "crawl_failed", "detail": "discord is down"})
+
+    def test_package_request_queues_an_archive_job(self):
+        enqueue = MagicMock(return_value="pkg-1")
+        self.bot.downloads = SimpleNamespace(enqueue_request=enqueue)
+        response = self.client.post("/api/v1/archives",
+                                    json={"event": "4-example", "scope": "all",
+                                          "include_thread_log": False}, headers=self.auth)
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json(), {"job_id": "pkg-1"})
+        enqueue.assert_called_once_with("4-example", "all", False, 1, 2, 0)
+        unknown = self.client.post("/api/v1/archives", json={"event": "9-unknown"}, headers=self.auth)
+        self.assertEqual((unknown.status_code, unknown.json()["error"]),
+                         (409, "channel_unavailable"))
+        invalid = self.client.post("/api/v1/archives", json={"event": "4-example", "scope": "thread"},
+                                   headers=self.auth)
+        self.assertEqual((invalid.status_code, invalid.json()["error"]), (422, "invalid_request"))
+        del self.bot.downloads
+        unavailable = self.client.post("/api/v1/archives", json={"event": "4-example"},
+                                       headers=self.auth)
+        self.assertEqual((unavailable.status_code, unavailable.json()["error"]),
+                         (503, "archive_unavailable"))
 
     def test_alarm_end_marks_complete(self):
         alarm_id = self.create_alarm()
@@ -323,7 +352,8 @@ class ApiTests(unittest.TestCase):
                          (2, "1.2.0", 1020000))
         self.assertEqual(body["schema"], SCHEMA_VERSION)
         self.assertEqual(body["capabilities"], ["alarms", "archives", "ingest", "manifest",
-                                                 "meta", "metadata", "pull", "sync", "tickets"])
+                                                 "meta", "metadata", "package", "pull", "sync",
+                                                 "tickets"])
         unauthorized = self.client.get("/api/v1/meta")
         self.assertEqual((unauthorized.status_code, unauthorized.json()["error"]),
                          (401, "unauthorized"))
@@ -583,7 +613,7 @@ class RouteTests(unittest.TestCase):
             ("GET", "/api/v1/alarms"), ("POST", "/api/v1/alarms"),
             ("PATCH", "/api/v1/alarms/{alarm_id}"), ("DELETE", "/api/v1/alarms/{alarm_id}"),
             ("POST", "/api/v1/alarms/{alarm_id}/run"), ("POST", "/api/v1/alarms/{alarm_id}/end"),
-            ("GET", "/api/v1/archives"),
+            ("GET", "/api/v1/archives"), ("POST", "/api/v1/archives"),
             ("POST", "/api/v1/archives/{job_id}/ticket"),
             ("GET", "/api/v1/archives/{job_id}/manifest"),
             ("GET", "/api/v1/archives/{job_id}/download"),

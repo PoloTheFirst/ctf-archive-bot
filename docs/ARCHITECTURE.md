@@ -38,6 +38,8 @@ The watcher scans numbered competition folders below the configured archive root
 
 The alarm scheduler wakes every 30 seconds, sends due reminders to the configured channel, optionally creates a Discord scheduled event, and can enqueue a T-0 crawl when the alarm was created with auto-crawl enabled. The Control API can drive the same path: it updates or cancels an alarm, runs its matching crawl early, ends the event, and triggers one reconcile pass in a worker thread.
 
+A console can also queue a package with `POST /api/v1/archives`: the route resolves the competition channel, records an `archive` job and puts its id on the downloader queue, so packaging no longer requires a Discord interaction. A crawl that fails while starting answers `502 crawl_failed`; `409 no_matches` stays reserved for an alarm that resolves to nothing.
+
 `GET /health` renders a snapshot that a browser or supervisor can read without the token: names, counters and timestamps only. Discord identifiers and the archive path are reserved for authenticated `/api/v1` payloads, and a download can be authorised either by the bearer header or by a single-use ticket bound to one job and expiring after 300 seconds.
 
 ## Storage
