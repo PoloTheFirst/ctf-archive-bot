@@ -98,12 +98,14 @@ When `CTF_ARCHIVE_BOT_API_TOKEN` is set and the `api` feature is enabled, the bo
 
 `GET /health` stays unauthenticated and carries only names, counters and the watcher snapshot: release identity, thread headroom and scan timestamps. Discord identifiers and the archive path appear in `/api/v1` responses only. A console that cannot attach a bearer header to a file download mints a ticket instead, valid for 300 seconds and for exactly one download of that job.
 
+`POST /api/v1/pull` has two outcomes. Without `dry_run` it validates the plan, persists the named preset for `mode: save` or `both`, and answers `202` with the queued job id and entry count; an empty resolution is `409 no_matches`. With `dry_run: true` it validates and resolves the same way but answers `200` with `{dry_run, event, scope, mode, challenges, members, eta_seconds}`, queues no job and saves no preset, so an empty resolution is a `200` preview with `challenges: 0`; a `save` or `both` dry run also skips the preset requirement because nothing is written.
+
 | Route | Purpose |
 | --- | --- |
 | `GET /health` | Unauthenticated liveness, schema and release identity, thread headroom, queue depth and listener snapshot |
 | `GET /api/v1/meta` | API version, bot version, version code, schema and capability list |
 | `GET /api/v1/discord/metadata` | Channels, categories, roles and a filtered, paginated member list |
-| `POST /api/v1/pull` | Enqueue a pull plan from a validated configuration |
+| `POST /api/v1/pull` | Preview a pull plan with `dry_run`, or enqueue it |
 | `GET /api/v1/pull/{job_id}` | Read one background job |
 | `GET` / `POST /api/v1/alarms` | List or create event alarms |
 | `PATCH` / `DELETE /api/v1/alarms/{alarm_id}` | Edit an alarm in place or cancel it |
