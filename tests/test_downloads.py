@@ -1,8 +1,8 @@
 
-import asyncio, json, pathlib, tempfile, unittest
+import asyncio, hashlib, json, os, pathlib, tempfile, time, unittest
 from types import SimpleNamespace
 
-from ctf_archive_bot.downloads import Downloads
+from ctf_archive_bot.downloads import Downloads, sweep_packages
 from ctf_archive_bot.state import Store
 
 
@@ -53,6 +53,37 @@ class DownloadTests(unittest.TestCase):
             manifest = json.loads(tar.extractfile(f"{self.key[0]}/manifest.json").read())
         self.assertEqual([(c["category"], c["name"]) for c in manifest["challenges"]], [("Web", "Example")])
         self.assertEqual(manifest["scope"], "all")
+        self.assertEqual(job.artifact_sha256, hashlib.sha256(artifact.read_bytes()).hexdigest())
+        self.assertEqual(job.artifact_bytes, artifact.stat().st_size)
+
+    def test_sweep_packages_removes_only_expired_packages(self):
+        packages = self.root / "runtime" / "packages"
+        packages.mkdir(parents=True)
+        old = packages / "old.tar.gz"
+        fresh = packages / "fresh.tar.gz"
+        kept = packages / "keep.zip"
+        for path in (old, fresh, kept):
+            path.write_bytes(b"x")
+        now = int(time.time())
+        os.utime(old, (now - 200 * 3600, now - 200 * 3600))
+        os.utime(fresh, (now - 2 * 3600, now - 2 * 3600))
+        removed = sweep_packages(packages, ttl_hours=168, now=now)
+        self.assertEqual(removed, ["old.tar.gz"])
+        self.assertFalse(old.exists())
+        self.assertTrue(fresh.exists())
+        self.assertTrue(kept.exists())
+        self.assertEqual(sweep_packages(self.root / "missing"), [])
+
+    def test_sweep_uses_the_configured_retention_window(self):
+        packages = self.root / "runtime" / "packages"
+        packages.mkdir(parents=True)
+        stale = packages / "stale.tar.gz"
+        stale.write_bytes(b"x")
+        now = int(time.time())
+        os.utime(stale, (now - 5 * 3600, now - 5 * 3600))
+        self.bot.settings.package_ttl_hours = 4
+        self.assertEqual(self.downloads.sweep(), ["stale.tar.gz"])
+        self.assertFalse(stale.exists())
 
 
 if __name__ == "__main__":
