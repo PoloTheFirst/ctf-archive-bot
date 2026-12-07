@@ -1,9 +1,12 @@
 import base64
 import hashlib
 import hmac
+import io
 import json
+import re
 import shutil
 import sqlite3
+import tarfile
 import tempfile
 import time
 import unittest
@@ -14,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from fastapi.testclient import TestClient
 
-from ctf_archive_bot.api import create_app
+from ctf_archive_bot.api import TicketBook, create_app
 from ctf_archive_bot.migrations import SCHEMA_VERSION
 from ctf_archive_bot.state import Store
 
@@ -90,8 +93,19 @@ class ApiTests(unittest.TestCase):
     def test_health_is_open(self):
         response = self.client.get("/health")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "ok", "online": True, "schema": SCHEMA_VERSION,
-                                           "thread_log": False, "queued_pulls": 0})
+        body = response.json()
+        self.assertEqual(set(body), {"status", "online", "schema", "thread_log", "queued_pulls",
+                                     "api_version", "bot_version", "version_code", "threads",
+                                     "snapshot"})
+        self.assertEqual((body["status"], body["online"], body["schema"]),
+                         ("ok", True, SCHEMA_VERSION))
+        self.assertEqual((body["api_version"], body["bot_version"], body["version_code"]),
+                         (2, "1.2.0", 1020000))
+        self.assertEqual(body["threads"], {"active": 0, "cap": 1000, "headroom": 1000})
+        snapshot = body["snapshot"]
+        self.assertEqual(set(snapshot), {"online", "updated", "watcher", "pending", "last_scan",
+                                         "competition", "channel_url", "last_thread_scan", "unit"})
+        self.assertEqual(snapshot["unit"], {"name": "ctf-archive-bot.service", "active": True})
         self.assertEqual(self.client.get("/openapi.json").status_code, 200)
 
     def test_health_counts_queued_pulls(self):
@@ -197,7 +211,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(body["jobs"][0]["artifact"], "4-example.zip")
         self.assertEqual(set(body["jobs"][0]) - {"error", "started_at"},
                          {"id", "kind", "state", "progress", "total", "created_at",
-                          "finished_at", "artifact"})
+                          "finished_at", "artifact", "artifact_sha256", "artifact_bytes"})
 
     def test_download_serves_an_artifact_inside_runtime(self):
         artifact = self.root / "artifacts" / "4-example.zip"
@@ -225,6 +239,258 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()["error"], "artifact_missing")
 
+    # --- linkage delta: alarms, meta, metadata, sync, tickets ------------
+    def create_alarm(self, **overrides):
+        start = int(time.time()) + 3600
+        payload = {"name": "Example CTF 2026", "start_at": start, "channel": 2, "offsets": [0]}
+        payload.update(overrides)
+        response = self.client.post("/api/v1/alarms", json=payload, headers=self.auth)
+        self.assertEqual(response.status_code, 201)
+        return response.json()["alarm_id"]
+
+    def wait_for_job(self, job_id, timeout=5.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            job = self.store.job(job_id)
+            if job is not None and job.state in {"done", "failed"}:
+                return job
+            time.sleep(0.01)
+        self.fail(f"job {job_id} did not settle")
+
+    def test_alarm_partial_update(self):
+        alarm_id = self.create_alarm()
+        response = self.client.patch(f"/api/v1/alarms/{alarm_id}", json={"auto_crawl": True},
+                                     headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["id"], alarm_id)
+        self.assertTrue(response.json()["auto_crawl"])
+        self.assertTrue(self.store.alarm(alarm_id).auto_crawl)
+        empty = self.client.patch(f"/api/v1/alarms/{alarm_id}", json={}, headers=self.auth)
+        self.assertEqual((empty.status_code, empty.json()["error"]), (400, "empty_update"))
+        missing = self.client.patch("/api/v1/alarms/nope", json={"auto_crawl": True},
+                                    headers=self.auth)
+        self.assertEqual((missing.status_code, missing.json()["error"]), (404, "alarm_not_found"))
+        invalid = self.client.patch(f"/api/v1/alarms/{alarm_id}", json={"end_at": 0},
+                                    headers=self.auth)
+        self.assertEqual((invalid.status_code, invalid.json()["error"]), (422, "invalid_request"))
+
+    def test_alarm_delete_cancels_once(self):
+        alarm_id = self.create_alarm()
+        response = self.client.delete(f"/api/v1/alarms/{alarm_id}", headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"alarm_id": alarm_id, "state": "cancelled"})
+        self.assertEqual(self.store.alarm(alarm_id).state, "cancelled")
+        again = self.client.delete(f"/api/v1/alarms/{alarm_id}", headers=self.auth)
+        self.assertEqual((again.status_code, again.json()["error"]), (409, "alarm_not_active"))
+        missing = self.client.delete("/api/v1/alarms/nope", headers=self.auth)
+        self.assertEqual((missing.status_code, missing.json()["error"]), (404, "alarm_not_found"))
+
+    def test_alarm_run_starts_a_crawl_job(self):
+        alarm_id = self.create_alarm()
+        crawl = AsyncMock(return_value="crawl-1")
+        self.bot.alarms = SimpleNamespace(scheduler=SimpleNamespace(start_crawl=crawl))
+        response = self.client.post(f"/api/v1/alarms/{alarm_id}/run", headers=self.auth)
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json(), {"job_id": "crawl-1"})
+        self.assertEqual(crawl.await_args.args[0].id, alarm_id)
+        self.assertEqual(crawl.await_args.kwargs, {"force": True})
+        crawl.return_value = None
+        empty = self.client.post(f"/api/v1/alarms/{alarm_id}/run", headers=self.auth)
+        self.assertEqual((empty.status_code, empty.json()["error"]), (409, "no_matches"))
+        del self.bot.alarms
+        unavailable = self.client.post(f"/api/v1/alarms/{alarm_id}/run", headers=self.auth)
+        self.assertEqual((unavailable.status_code, unavailable.json()["error"]),
+                         (503, "alarm_scheduler_unavailable"))
+
+    def test_alarm_end_marks_complete(self):
+        alarm_id = self.create_alarm()
+        before = int(time.time())
+        response = self.client.post(f"/api/v1/alarms/{alarm_id}/end", headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["ended"])
+        self.assertEqual(body["state"], "complete")
+        self.assertGreaterEqual(body["end_at"], before)
+        self.assertEqual(self.store.alarm(alarm_id).state, "complete")
+        missing = self.client.post("/api/v1/alarms/nope/end", headers=self.auth)
+        self.assertEqual((missing.status_code, missing.json()["error"]), (404, "alarm_not_found"))
+
+    def test_meta_reports_the_release_identity(self):
+        response = self.client.get("/api/v1/meta", headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual((body["api_version"], body["bot_version"], body["version_code"]),
+                         (2, "1.2.0", 1020000))
+        self.assertEqual(body["schema"], SCHEMA_VERSION)
+        self.assertEqual(body["capabilities"], ["alarms", "archives", "ingest", "manifest",
+                                                 "meta", "metadata", "pull", "sync", "tickets"])
+        unauthorized = self.client.get("/api/v1/meta")
+        self.assertEqual((unauthorized.status_code, unauthorized.json()["error"]),
+                         (401, "unauthorized"))
+
+    def test_discord_metadata_lists_the_guild_surface(self):
+        self.guild.channels = [
+            SimpleNamespace(id=111111111111111111, name="general", type="text",
+                            parent_id=333333333333333333, position=3),
+            SimpleNamespace(id=333333333333333333, name="Events", type="category",
+                            parent_id=None, position=1)]
+        self.guild.categories = [SimpleNamespace(id=333333333333333333, name="Events", position=1)]
+        self.guild.roles = [SimpleNamespace(id=444444444444444444, name="moderator", color=16711680)]
+        self.guild.members = [
+            SimpleNamespace(id=555555555555555555, display_name="alice", bot=False),
+            SimpleNamespace(id=666666666666666666, display_name="robot", bot=True)]
+        response = self.client.get("/api/v1/discord/metadata", headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(set(body), {"channels", "categories", "roles", "members", "truncated"})
+        self.assertEqual(set(body["channels"][0]), {"id", "name", "type", "parent_id", "position"})
+        self.assertEqual((body["channels"][0]["id"], body["channels"][0]["type"]),
+                         (111111111111111111, "text"))
+        self.assertEqual(body["categories"], [{"id": 333333333333333333, "name": "Events",
+                                                "position": 1}])
+        self.assertEqual((body["roles"][0]["name"], body["roles"][0]["color"]),
+                         ("moderator", 16711680))
+        self.assertEqual(set(body["members"][0]), {"id", "display_name", "bot"})
+        self.assertFalse(body["truncated"])
+        filtered = self.client.get("/api/v1/discord/metadata", headers=self.auth,
+                                   params={"query": "ali"}).json()
+        self.assertEqual([member["display_name"] for member in filtered["members"]], ["alice"])
+        paged = self.client.get("/api/v1/discord/metadata", headers=self.auth,
+                                params={"limit": 1}).json()
+        self.assertEqual(len(paged["members"]), 1)
+        self.assertTrue(paged["truncated"])
+
+    def test_sync_runs_a_reconcile_job(self):
+        self.bot.sync_now = AsyncMock(return_value={"changed": 2})
+        response = self.client.post("/api/v1/sync", headers=self.auth)
+        self.assertEqual(response.status_code, 202)
+        job = self.wait_for_job(response.json()["job_id"])
+        self.assertEqual((job.kind, job.state), ("sync", "done"))
+        self.assertEqual((job.progress, job.total), (1, 1))
+        self.assertIsNotNone(job.started_at)
+        self.assertIsNotNone(job.finished_at)
+        self.assertEqual(self.bot.sync_now.await_count, 1)
+
+    def test_sync_failure_is_recorded_on_the_job(self):
+        self.bot.sync_now = AsyncMock(side_effect=RuntimeError("git exploded"))
+        job_id = self.client.post("/api/v1/sync", headers=self.auth).json()["job_id"]
+        job = self.wait_for_job(job_id)
+        self.assertEqual((job.state, job.error), ("failed", "git exploded"))
+        self.assertIsNotNone(job.finished_at)
+
+    def test_sync_without_a_guild_or_runner_is_unavailable(self):
+        response = self.client.post("/api/v1/sync", headers=self.auth)
+        self.assertEqual((response.status_code, response.json()["error"]),
+                         (503, "sync_unavailable"))
+        self.bot.guilds = []
+        response = self.client.post("/api/v1/sync", headers=self.auth)
+        self.assertEqual((response.status_code, response.json()["error"]),
+                         (503, "guild_unavailable"))
+
+    def test_ticket_mints_once_and_is_single_use(self):
+        artifact = self.root / "packages" / "4-example.tar.gz"
+        artifact.parent.mkdir(parents=True)
+        artifact.write_bytes(b"package-bytes")
+        self.add_job("job-t", artifact=str(artifact))
+        minted = self.client.post("/api/v1/archives/job-t/ticket", headers=self.auth)
+        self.assertEqual(minted.status_code, 201)
+        ticket = minted.json()["ticket"]
+        self.assertIsInstance(ticket, str)
+        self.assertGreater(minted.json()["expires_at"], int(time.time()))
+        first = self.client.get("/api/v1/archives/job-t/download", params={"ticket": ticket})
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.content, b"package-bytes")
+        second = self.client.get("/api/v1/archives/job-t/download", params={"ticket": ticket})
+        self.assertEqual((second.status_code, second.json()["error"]), (403, "ticket_invalid"))
+        bogus = self.client.get("/api/v1/archives/job-t/download", params={"ticket": "nope"})
+        self.assertEqual((bogus.status_code, bogus.json()["error"]), (403, "ticket_invalid"))
+
+    def test_ticket_is_bound_to_its_job_and_needs_an_artifact(self):
+        for name in ("a", "b"):
+            artifact = self.root / "packages" / f"{name}.tar.gz"
+            artifact.parent.mkdir(parents=True, exist_ok=True)
+            artifact.write_bytes(name.encode())
+            self.add_job(f"job-{name}", artifact=str(artifact))
+        ticket = self.client.post("/api/v1/archives/job-a/ticket",
+                                  headers=self.auth).json()["ticket"]
+        other = self.client.get("/api/v1/archives/job-b/download", params={"ticket": ticket})
+        self.assertEqual((other.status_code, other.json()["error"]), (403, "ticket_invalid"))
+        self.add_job("job-empty")
+        empty = self.client.post("/api/v1/archives/job-empty/ticket", headers=self.auth)
+        self.assertEqual((empty.status_code, empty.json()["error"]), (404, "artifact_missing"))
+        missing = self.client.post("/api/v1/archives/nope/ticket", headers=self.auth)
+        self.assertEqual((missing.status_code, missing.json()["error"]), (404, "job_not_found"))
+
+    def test_ticket_expiry_is_enforced(self):
+        book = TicketBook(ttl=300)
+        ticket, expires_at = book.mint("job-t", now=1000)
+        self.assertEqual(expires_at, 1300)
+        self.assertFalse(book.redeem(ticket, "job-t", now=1300))
+        ticket, _ = book.mint("job-t", now=2000)
+        self.assertTrue(book.redeem(ticket, "job-t", now=2299))
+        self.assertFalse(book.redeem(ticket, "job-t", now=2299))
+
+    def test_manifest_is_served_from_the_package(self):
+        artifact = self.root / "packages" / "job-m.tar.gz"
+        artifact.parent.mkdir(parents=True)
+        manifest = {"schema": "ctf-archive-bot/manifest@1", "event": "4-example",
+                    "challenges": []}
+        body = json.dumps(manifest).encode()
+        info = tarfile.TarInfo("4-example/manifest.json")
+        info.size = len(body)
+        with tarfile.open(artifact, "w:gz") as archive:
+            archive.addfile(info, io.BytesIO(body))
+        self.add_job("job-m", artifact=str(artifact))
+        response = self.client.get("/api/v1/archives/job-m/manifest", headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), manifest)
+        self.add_job("job-none")
+        absent = self.client.get("/api/v1/archives/job-none/manifest", headers=self.auth)
+        self.assertEqual((absent.status_code, absent.json()["error"]), (404, "artifact_missing"))
+        plain = self.root / "packages" / "job-plain.tar.gz"
+        with tarfile.open(plain, "w:gz"):
+            pass
+        self.add_job("job-plain", artifact=str(plain))
+        unreadable = self.client.get("/api/v1/archives/job-plain/manifest", headers=self.auth)
+        self.assertEqual((unreadable.status_code, unreadable.json()["error"]),
+                         (404, "manifest_missing"))
+
+    def test_pull_honours_mode_and_thread(self):
+        saved = self.client.post("/api/v1/pull", headers=self.auth,
+                                 json={"event": "4-example", "mode": "save", "preset": "weekly"})
+        self.assertEqual(saved.status_code, 202)
+        self.assertEqual(self.queue.enqueue.await_args.args[0].mode, "save")
+        self.assertIn("weekly", self.store.presets(1, "4-example"))
+        no_preset = self.client.post("/api/v1/pull", headers=self.auth,
+                                     json={"event": "4-example", "mode": "save"})
+        self.assertEqual((no_preset.status_code, no_preset.json()["error"]), (400, "preset_required"))
+        no_thread = self.client.post("/api/v1/pull", headers=self.auth,
+                                     json={"event": "4-example", "scope": "thread"})
+        self.assertEqual((no_thread.status_code, no_thread.json()["error"]),
+                         (400, "thread_unsupported"))
+        with_thread = self.client.post("/api/v1/pull", headers=self.auth,
+                                       json={"event": "4-example", "scope": "thread", "thread": 22})
+        self.assertEqual(with_thread.status_code, 202)
+        self.assertEqual(self.queue.enqueue.await_args.args[0].thread, 22)
+
+    def test_health_never_leaks_ids_or_paths(self):
+        self.bot.watcher = SimpleNamespace(snapshot=lambda: {
+            "online": True, "updated": 100, "watcher": "Scanning", "pending": 2, "last_scan": 90,
+            "archive": "/home/example/archive", "competition": "4-example",
+            "channel_url": "https://discord.com/channels/111111111111111111/222222222222222222"})
+        open_body = self.client.get("/health").text
+        self.assertNotIn("111111111111111111", open_body)
+        self.assertNotIn("222222222222222222", open_body)
+        self.assertNotIn("/home/", open_body)
+        self.assertNotIn("discord.com/channels", open_body)
+        self.assertIsNone(re.search(r"\d{17,20}", open_body))
+        body = self.client.get("/health").json()
+        self.assertEqual(body["threads"], {"active": 0, "cap": 1000, "headroom": 1000})
+        self.assertIsNone(body["snapshot"]["channel_url"])
+        self.assertNotIn("archive", body["snapshot"])
+        trusted = self.client.get("/health", headers=self.auth).json()["snapshot"]
+        self.assertEqual(trusted["archive"], "/home/example/archive")
+        self.assertIn("111111111111111111", trusted["channel_url"])
     # --- ingest ----------------------------------------------------------
     def test_ingest_writes_the_challenge(self):
         payload = bundle()
@@ -311,10 +577,17 @@ class RouteTests(unittest.TestCase):
                   for method in item}
         self.assertEqual(routes, {
             ("GET", "/health"),
+            ("GET", "/api/v1/meta"),
+            ("GET", "/api/v1/discord/metadata"),
             ("POST", "/api/v1/pull"), ("GET", "/api/v1/pull/{job_id}"),
             ("GET", "/api/v1/alarms"), ("POST", "/api/v1/alarms"),
+            ("PATCH", "/api/v1/alarms/{alarm_id}"), ("DELETE", "/api/v1/alarms/{alarm_id}"),
+            ("POST", "/api/v1/alarms/{alarm_id}/run"), ("POST", "/api/v1/alarms/{alarm_id}/end"),
             ("GET", "/api/v1/archives"),
+            ("POST", "/api/v1/archives/{job_id}/ticket"),
+            ("GET", "/api/v1/archives/{job_id}/manifest"),
             ("GET", "/api/v1/archives/{job_id}/download"),
+            ("POST", "/api/v1/sync"),
             ("POST", "/api/v1/ingest/challenges"),
         })
         self.assertFalse(hasattr(app.state, "server"))
