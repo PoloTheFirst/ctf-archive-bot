@@ -205,7 +205,27 @@ def _type_name(value):
     return str(getattr(value, "name", None) or value)
 
 
-def _discord_metadata(guild, limit, query, offset=0):
+def _challenge_categories(bot):
+    """Catalog challenge categories grouped by event; the pull filter's own vocabulary."""
+    catalog = getattr(getattr(bot, "pulls", None), "catalog", None)
+    if catalog is None:
+        return {}
+    try:
+        entries = catalog() or {}
+    except Exception:  # a missing or malformed catalog must not take the metadata route down
+        return {}
+    grouped = {}
+    for key in entries:
+        try:
+            event, category = str(key[0]), str(key[1])
+        except (IndexError, KeyError, TypeError):
+            continue
+        if event and category:
+            grouped.setdefault(event, set()).add(category)
+    return {event: sorted(names, key=str.casefold) for event, names in sorted(grouped.items())}
+
+
+def _discord_metadata(bot, guild, limit, query, offset=0):
     channels = list(getattr(guild, "channels", None) or [])
     categories = list(getattr(guild, "categories", None) or [])
     if not categories:
@@ -230,6 +250,7 @@ def _discord_metadata(guild, limit, query, offset=0):
                         "bot": bool(getattr(member, "bot", False))})
     page = members[offset:offset + limit]
     return {"channels": rows, "categories": category_rows, "roles": roles, "members": page,
+            "challenge_categories": _challenge_categories(bot),
             "truncated": offset + len(page) < len(members)}
 
 
@@ -545,7 +566,8 @@ def create_app(bot):
     @api.get("/discord/metadata")
     async def discord_metadata(limit: int = 100, query: str = "", offset: int = 0):
         guild = guild_or_fail()
-        return _discord_metadata(guild, max(1, min(limit, 1000)), query, max(0, min(offset, 10_000)))
+        return _discord_metadata(bot, guild, max(1, min(limit, 1000)), query,
+                                 max(0, min(offset, 10_000)))
 
     @api.post("/sync", status_code=202)
     async def start_sync():
