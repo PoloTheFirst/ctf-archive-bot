@@ -182,6 +182,10 @@ class DownloadFormTests(unittest.TestCase):
         interaction = SimpleNamespace(user=SimpleNamespace(id=7))
         return DownloadForm(downloads, interaction, entries), downloads
 
+    def edit(self):
+        return SimpleNamespace(response=SimpleNamespace(edit_message=AsyncMock()),
+                               guild=None, user=SimpleNamespace(id=7))
+
     def test_the_form_starts_on_the_current_competition_and_unfinished_scope(self):
         form, _ = self.build()
         self.assertEqual((form.event, form.scope_value, form.transcript_value), ("10-test", "unfinished", "on"))
@@ -189,6 +193,8 @@ class DownloadFormTests(unittest.TestCase):
         self.assertEqual(chosen.value, "10-test")
         self.assertEqual([option.value for option in form.competition.options], ["11-other", "10-test"])
         self.assertEqual(form.package.label, "Package")
+        self.assertEqual([type(child).__name__ for child in form.children],
+                         ["Select", "Select", "Select", "Button"])
 
     def test_packaging_enqueues_the_chosen_scope(self):
         form, downloads = self.build()
@@ -199,24 +205,63 @@ class DownloadFormTests(unittest.TestCase):
         downloads.enqueue.assert_awaited_once_with(interaction, "10-test", "all", False, None)
         self.assertIn("Job job-1", interaction.response.send_message.await_args.args[0])
 
-    def test_the_one_challenge_scope_opens_the_picker_for_that_competition(self):
+    def test_the_one_challenge_scope_stays_in_the_form(self):
         form, downloads = self.build()
-        form.scope_value = "challenge"
-        interaction = SimpleNamespace(guild=None, user=SimpleNamespace(id=7),
-                                      response=SimpleNamespace(edit_message=AsyncMock()))
-        asyncio.run(form.proceed(interaction))
-        picker = interaction.response.edit_message.await_args.kwargs["view"]
-        self.assertIsInstance(picker, Picker)
-        self.assertEqual(picker.path, ["10-test"])
-        self.assertEqual(sorted(picker.entries), [("10-test", "Pwn", "B"), ("10-test", "Web", "A")])
+        interaction = self.edit()
+        form.scope._values = ["challenge"]
+        asyncio.run(form.pick_scope(interaction))
+        self.assertIs(interaction.response.edit_message.await_args.kwargs["view"], form)
+        self.assertEqual([type(child).__name__ for child in form.children],
+                         ["Select", "Select", "Select", "Select", "Button", "Button"])
+        self.assertEqual([option.value for option in form.category.options], ["Pwn", "Web"])
+        self.assertEqual(form.category_value, "Pwn")
+        self.assertIsNone(form.challenge_value)
+        self.assertTrue(form.package.disabled)
+        self.assertIn("Pick a category and a challenge", form.content())
         downloads.enqueue.assert_not_awaited()
 
-    def test_the_picker_choice_packages_only_that_challenge(self):
+    def test_a_category_change_refilters_the_challenges(self):
+        form, _ = self.build()
+        form.scope_value = "challenge"
+        form.render()
+        form.category._values = ["Web"]
+        asyncio.run(form.pick_category(self.edit()))
+        self.assertEqual([option.value for option in form.challenge.options], ["A"])
+        form.challenge._values = ["A"]
+        asyncio.run(form.pick_challenge(self.edit()))
+        self.assertEqual(form.challenge_value, "A")
+        self.assertFalse(form.package.disabled)
+
+    def test_picking_a_challenge_packages_only_that_challenge(self):
         form, downloads = self.build()
+        form.scope_value = "challenge"
+        form.category_value = "Pwn"
+        form.challenge_value = "B"
+        form.render()
         interaction = SimpleNamespace(response=SimpleNamespace(send_message=AsyncMock()))
-        asyncio.run(form.chosen(interaction, ("10-test", "Pwn", "B")))
+        asyncio.run(form.proceed(interaction))
         downloads.enqueue.assert_awaited_once_with(interaction, "10-test", "challenge", True,
                                                   ("10-test", "Pwn", "B"))
+
+    def test_the_challenge_scope_refuses_an_empty_pick(self):
+        form, downloads = self.build()
+        form.scope_value = "challenge"
+        form.render()
+        interaction = SimpleNamespace(response=SimpleNamespace(send_message=AsyncMock()))
+        asyncio.run(form.proceed(interaction))
+        downloads.enqueue.assert_not_awaited()
+        self.assertIn("Pick a category and a challenge", interaction.response.send_message.await_args.args[0])
+
+    def test_back_returns_to_the_scope_select(self):
+        form, _ = self.build()
+        form.scope_value = "challenge"
+        form.challenge_value = "B"
+        form.render()
+        asyncio.run(form.leave_challenge(self.edit()))
+        self.assertEqual(form.scope_value, "all")
+        self.assertIsNone(form.challenge_value)
+        self.assertEqual([type(child).__name__ for child in form.children],
+                         ["Select", "Select", "Select", "Button"])
 
 
 if __name__ == "__main__":

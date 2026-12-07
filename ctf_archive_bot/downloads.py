@@ -12,7 +12,6 @@ import discord
 from .archive import competition_order
 from .menus import claim, drop_components, drop_view
 from .packaging import build_package
-from .picker import Picker
 from .pull import PullPlan
 from .thread_log import capture
 
@@ -41,7 +40,7 @@ def sweep_packages(directory, ttl_hours=PACKAGE_TTL_HOURS, now=None):
 
 
 class DownloadForm(discord.ui.View):
-    """Choose a competition and a scope; the one-challenge scope opens the picker."""
+    """One form: competition, scope, transcripts, and the challenge drill-down in place."""
 
     def __init__(self, downloads, interaction, entries):
         super().__init__(timeout=600)
@@ -52,67 +51,134 @@ class DownloadForm(discord.ui.View):
         self.message = None
         events = sorted({key[0] for key in entries}, key=competition_order)
         current = getattr(self.bot.publisher, "current", "")
-        self.event = current if current in events else (events[0] if events else "")
+        self.events = events[:25]
+        self.event = current if current in self.events else (self.events[0] if self.events else "")
         self.scope_value = "unfinished"
         self.transcript_value = "on"
+        self.category_value = None
+        self.challenge_value = None
+        self.render()
+
+    def categories(self):
+        return sorted({key[1] for key in self.entries if key[0] == self.event})
+
+    def challenges(self):
+        return sorted(key[2] for key in self.entries
+                      if key[0] == self.event and key[1] == self.category_value)
+
+    def render(self):
+        self.clear_items()
         self.competition = discord.ui.Select(
             placeholder="Competition",
             options=[discord.SelectOption(label=event, value=event, default=event == self.event)
-                     for event in events[:25]])
-        self.scope = discord.ui.Select(
-            placeholder="Scope",
-            options=[discord.SelectOption(label=label, value=value, default=value == self.scope_value)
-                     for value, label in SCOPES.items()])
+                     for event in self.events])
+        self.competition.callback = self.pick_competition
+        self.add_item(self.competition)
+        if self.scope_value == "challenge":
+            categories = self.categories()
+            if self.category_value not in categories:
+                self.category_value = categories[0] if categories else None
+                self.challenge_value = None
+            self.category = discord.ui.Select(
+                placeholder="Category", disabled=not categories,
+                options=[discord.SelectOption(label=name, value=name, default=name == self.category_value)
+                         for name in categories[:25]] or [discord.SelectOption(label="No category", value="-")])
+            self.category.callback = self.pick_category
+            self.add_item(self.category)
+            names = self.challenges()[:25]
+            self.challenge = discord.ui.Select(
+                placeholder="Challenge", disabled=not names,
+                options=[discord.SelectOption(label=name, value=name, default=name == self.challenge_value)
+                         for name in names] or [discord.SelectOption(label="No challenge", value="-")])
+            self.challenge.callback = self.pick_challenge
+            self.add_item(self.challenge)
+        else:
+            self.scope = discord.ui.Select(
+                placeholder="Scope",
+                options=[discord.SelectOption(label=label, value=value, default=value == self.scope_value)
+                         for value, label in SCOPES.items()])
+            self.scope.callback = self.pick_scope
+            self.add_item(self.scope)
         self.transcript = discord.ui.Select(
             placeholder="Thread transcript",
-            options=[discord.SelectOption(label="Include transcripts", value="on", default=True),
-                     discord.SelectOption(label="Skip transcripts", value="off")])
-        self.package = discord.ui.Button(label="Package", style=discord.ButtonStyle.primary)
-        self.competition.callback = self.pick_competition
-        self.scope.callback = self.pick_scope
+            options=[discord.SelectOption(label="Include transcripts", value="on",
+                                          default=self.transcript_value == "on"),
+                     discord.SelectOption(label="Skip transcripts", value="off",
+                                          default=self.transcript_value == "off")])
         self.transcript.callback = self.pick_transcript
+        self.add_item(self.transcript)
+        if self.scope_value == "challenge":
+            self.back = discord.ui.Button(label="Back", style=discord.ButtonStyle.secondary)
+            self.back.callback = self.leave_challenge
+            self.add_item(self.back)
+            self.package = discord.ui.Button(label="Package challenge", style=discord.ButtonStyle.primary,
+                                             disabled=self.challenge_value is None)
+        else:
+            self.package = discord.ui.Button(label="Package", style=discord.ButtonStyle.primary)
         self.package.callback = self.proceed
-        for item in (self.competition, self.scope, self.transcript, self.package):
-            self.add_item(item)
+        self.add_item(self.package)
+        return self
 
     def content(self):
-        stage = "Choose a challenge" if self.scope_value == "challenge" else "Package"
+        transcripts = "included" if self.transcript_value == "on" else "skipped"
+        if self.scope_value == "challenge":
+            picked = f" · {self.challenge_value}" if self.challenge_value else ""
+            return (f"Package {self.event} (One challenge). Transcripts {transcripts}.{picked} "
+                    "Pick a category and a challenge, then press Package challenge.")
         return (f"Package {self.event} ({SCOPES[self.scope_value]}). "
-                f"Transcripts {'included' if self.transcript_value == 'on' else 'skipped'}. Press {stage}.")
+                f"Transcripts {transcripts}. Press Package.")
+
+    async def refresh(self, interaction):
+        self.render()
+        await interaction.response.edit_message(content=self.content(), view=self)
 
     async def pick_competition(self, interaction):
         self.event = self.competition.values[0]
-        await interaction.response.edit_message(content=self.content(), view=self)
+        self.category_value = None
+        self.challenge_value = None
+        await self.refresh(interaction)
 
     async def pick_scope(self, interaction):
         self.scope_value = self.scope.values[0]
-        self.package.label = "Choose challenge" if self.scope_value == "challenge" else "Package"
-        await interaction.response.edit_message(content=self.content(), view=self)
+        self.challenge_value = None
+        await self.refresh(interaction)
+
+    async def leave_challenge(self, interaction):
+        self.scope_value = "all" if self.scope_value == "challenge" else self.scope_value
+        self.challenge_value = None
+        await self.refresh(interaction)
+
+    async def pick_category(self, interaction):
+        self.category_value = self.category.values[0]
+        self.challenge_value = None
+        await self.refresh(interaction)
+
+    async def pick_challenge(self, interaction):
+        self.challenge_value = self.challenge.values[0]
+        await self.refresh(interaction)
 
     async def pick_transcript(self, interaction):
         self.transcript_value = self.transcript.values[0]
-        await interaction.response.edit_message(content=self.content(), view=self)
+        await self.refresh(interaction)
 
     async def proceed(self, interaction):
-        if self.scope_value != "challenge":
+        if self.scope_value == "challenge":
+            if not (self.challenge_value and self.category_value):
+                await interaction.response.send_message("Pick a category and a challenge first.",
+                                                        ephemeral=True)
+                return
+            key = (self.event, self.category_value, self.challenge_value)
             await drop_components(interaction)
-            await self.start(interaction, self.event, self.scope_value, self.transcript_value == "on")
+            await self.start(interaction, key[0], "challenge", self.transcript_value == "on", key)
             return
-        subset = {key: entry for key, entry in self.entries.items() if key[0] == self.event}
-        if not subset:
-            await interaction.response.send_message("That competition has no catalogued challenges.", ephemeral=True)
-            return
-        picker = Picker(self.bot, interaction, subset, on_pick=self.chosen, start=(self.event,))
-        await interaction.response.edit_message(content=picker.content(), view=picker)
-
-    async def chosen(self, interaction, key):
         await drop_components(interaction)
-        await self.start(interaction, key[0], "challenge", self.transcript_value == "on", tuple(key))
+        await self.start(interaction, self.event, self.scope_value, self.transcript_value == "on")
 
     async def start(self, interaction, event, scope, transcript, challenge=None):
         job_id = await self.downloads.enqueue(interaction, event, scope, transcript, challenge)
         await interaction.response.send_message(
-            f"Packaging {event} ({SCOPES[scope]}). Job {job_id}. Use /ctf queue status for progress.", ephemeral=True)
+            f"Packaging {event} ({SCOPES[scope]}). Job {job_id}. Use /ctf queue status for progress.",
+            ephemeral=True)
 
     async def interaction_check(self, interaction):
         self.message = getattr(interaction, "message", None) or self.message

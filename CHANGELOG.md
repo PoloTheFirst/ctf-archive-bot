@@ -9,7 +9,7 @@ Version 1.4.1 closes the gap that made `/ctf download` useless for anything larg
 - Added R2 delivery: `ctf_archive_bot/publish.py` signs a SigV4 `PUT` with the standard library only, uploads the package as `<prefix><job>.tar.gz` and returns a presigned `GET` URL valid for `CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS`.
 - Added `CTF_ARCHIVE_BOT_R2_ACCOUNT_ID`, `_BUCKET`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` and `_PREFIX`. While any of the four credential values is empty the bot skips the upload, says so on the ready card and keeps the package local.
 - Added the **Download · size** link button to the ready card for packages above the 8 MiB attach limit; smaller packages are still attached to the message.
-- Added the one-challenge scope to `/ctf download`: the form asks for competition, scope (unfinished, all, one challenge) and transcripts, and `One challenge` opens the picker.
+- Added the one-challenge scope to `/ctf download`: the form asks for competition, scope (unfinished, all, one challenge) and transcripts, and `One challenge` expands the same message with a category and a challenge select.
 - Added `challenge_entries()` and `open_picker()` to the bot and moved `/ctf submit`, `/ctf writeup add`, `/ctf writeup accept`, `/ctf writeup reject`, `/ctf flag show`, `/ctf flag revert` and `/ctf mark` onto the competition → category → challenge picker. `accept` and `reject` still take a write-up id for scripted use.
 - Added `WriteupChoice`, a select over the posted write-ups of the chosen challenge, with `Store.pending_writeups(challenge)` behind it.
 - Added `ctf_archive_bot/duplicates.py` and `tools/duplicates.py`: challenges that differ only by category are grouped by event and name, one copy is kept (handouts first, then category, event and name order), and the tool prints the collisions without touching the archive.
@@ -31,6 +31,7 @@ Version 1.4.1 closes the gap that made `/ctf download` useless for anything larg
 - Fixed the write-up review path selecting nothing: write-ups are stored under the challenge digest, and the new pending-query uses it.
 - Fixed `/ctf writeup add` answering "Update incomplete" once the challenge was picked: the write-up modal used `discord.ui.StringSelect`, which discord.py 2.7.1 does not have, so the form never opened.
 - Fixed a picked menu answering "didn't respond in time" after it had finished, timed out or been invalidated by a restart: every menu now clears its controls when it hands off, on timeout, and answers a click that belongs to another member.
+- Fixed `/ctf download` replacing the whole form with the picker as soon as a single challenge was wanted; the category and challenge selects now appear inside the form, with a Back button that restores the scope select.
 - Fixed the solve message hiding the flag: `/ctf update` reported only a `Flag sha256` prefix, and now prints the submitted flag itself, falling back to the digest only when none is supplied.
 - Fixed the remaining silent clicks: an interaction that no menu claims any more now gets "That menu is out of date. Run the command again for a fresh one." instead of Discord's generic timing-out card, and the unhandled click is logged with its message id.
 
@@ -40,11 +41,11 @@ Version 1.4.1 closes the gap that made `/ctf download` useless for anything larg
 
 ### Tests
 
-- 215 application tests pass (160 before): 2 cover the flag line in the solve message; 5 cover Markdown expansion and attachment limits; 13 widget tests build every View and Modal and check every `discord` attribute the package references, 6 menu tests cover the hand-off, timeout and foreign-click paths, 4 cover an unclaimed click and the attachment limit; 11 download tests including the one-challenge package, the presigned button and the attach path; 9 duplicate tests; 7 publish tests against a loopback S3 stand-in with an independent SigV4 implementation; 15 Discord tests covering the picker on every converted command and the write-up select; the 1.4.0 channel routes keep their 19 tests.
+- 218 application tests pass (160 before): 2 cover the flag line in the solve message; 7 cover the download form including the in-place challenge drill-down; 5 cover Markdown expansion and attachment limits; 13 widget tests build every View and Modal and check every `discord` attribute the package references, 6 menu tests cover the hand-off, timeout and foreign-click paths, 4 cover an unclaimed click and the attachment limit; 11 download tests including the one-challenge package, the presigned button and the attach path; 9 duplicate tests; 7 publish tests against a loopback S3 stand-in with an independent SigV4 implementation; 15 Discord tests covering the picker on every converted command and the write-up select; the 1.4.0 channel routes keep their 19 tests.
 
 ### Verified
 
-- `python -m unittest discover -s tests -q` passes with 215 tests.
+- `python -m unittest discover -s tests -q` passes with 218 tests.
 - `python3 tools/version_code.py --check` prints `1.4.1 1040100` and exits 0.
 - `python3 tools/docs/manage.py check` exits 0 after `python3 tools/docs/manage.py refresh`.
 - `tools/duplicates.py` on the live catalog reports the two 4-bi0sCTF collisions (`The_Assailant`, `Zero_Hour`) and changes nothing.
