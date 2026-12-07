@@ -7,10 +7,12 @@ import pathlib
 import re
 import unittest
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import discord
 
 from ctf_archive_bot import alarms, downloads, picker, pull, submissions
+from ctf_archive_bot.bot import Bot
 
 KEY = ("4-bi0sCTF", "android", "Blinds")
 
@@ -209,6 +211,53 @@ class MenuHandoffTests(unittest.IsolatedAsyncioTestCase):
         records = [SimpleNamespace(id=4, author_name="Polo", visibility="public")]
         view = submissions.WriteupChoice(SimpleNamespace(), interaction(), KEY, records, "accept")
         self.assertEqual(view.content(), "1 write-up(s) waiting for /ctf writeup accept.")
+
+
+class ClickResponse:
+    def __init__(self, done=False):
+        self.done = done
+        self.sent = []
+
+    def is_done(self):
+        return self.done
+
+    async def send_message(self, content=None, **kwargs):
+        self.sent.append((content, kwargs))
+        self.done = True
+
+
+class UnclaimedClickTests(unittest.IsolatedAsyncioTestCase):
+    def click(self, kind=discord.InteractionType.component, done=False):
+        return SimpleNamespace(type=kind, response=ClickResponse(done), message=SimpleNamespace(id=77))
+
+    async def test_an_unclaimed_click_is_answered(self):
+        press = self.click()
+        with patch("ctf_archive_bot.bot.asyncio.sleep", new=AsyncMock()):
+            await Bot.on_interaction(SimpleNamespace(), press)
+        self.assertEqual(press.response.sent[0][0],
+                         "That menu is out of date. Run the command again for a fresh one.")
+        self.assertEqual(press.response.sent[0][1], {"ephemeral": True})
+
+    async def test_an_answered_click_is_left_alone(self):
+        press = self.click(done=True)
+        with patch("ctf_archive_bot.bot.asyncio.sleep", new=AsyncMock()):
+            await Bot.on_interaction(SimpleNamespace(), press)
+        self.assertEqual(press.response.sent, [])
+
+    async def test_a_command_never_reaches_the_net(self):
+        press = self.click(kind=discord.InteractionType.application_command)
+        with patch("ctf_archive_bot.bot.asyncio.sleep", new=AsyncMock()):
+            await Bot.on_interaction(SimpleNamespace(), press)
+        self.assertEqual(press.response.sent, [])
+
+
+class AttachmentLimitTests(unittest.TestCase):
+    def test_write_ups_take_two_files_of_twenty_megabytes(self):
+        self.assertEqual((submissions.MAX_FILES, submissions.MAX_UPLOAD), (2, 20 * 1024 * 1024))
+        modal = submissions.WriteupModal(flow(), entry(), SimpleNamespace(id=1))
+        label = modal.to_dict()["components"][3]
+        self.assertEqual(label["description"], "Up to 2 files, 20 MB in total.")
+        self.assertEqual(label["component"]["max_values"], 2)
 
 
 if __name__ == "__main__":

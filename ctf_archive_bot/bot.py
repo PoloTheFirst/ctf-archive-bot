@@ -21,6 +21,7 @@ from .thread_status import ThreadStatusSync
 from .watch import ArchiveWatcher
 
 log = logging.getLogger(__name__)
+UNCLAIMED_GRACE = 1.0
 
 
 class Bot(discord.Client):
@@ -145,6 +146,28 @@ class Bot(discord.Client):
 
     async def on_disconnect(self):
         self.online = False
+
+    async def on_interaction(self, interaction):
+        """Answer a click that no menu claimed, instead of leaving it to time out.
+
+        Discord answers "didn't respond in time" when nothing acknowledges a
+        click within three seconds, which is what an expired menu, a restart or
+        a stale message looks like to a member.
+        """
+        if interaction.type not in (discord.InteractionType.component,
+                                    discord.InteractionType.modal_submit):
+            return
+        await asyncio.sleep(UNCLAIMED_GRACE)
+        if interaction.response.is_done():
+            return
+        message = getattr(interaction, "message", None)
+        log.warning("Nothing handled a %s interaction on message %s",
+                    interaction.type.name, getattr(message, "id", None))
+        try:
+            await interaction.response.send_message("That menu is out of date. Run the command again for a fresh one.",
+                                                    ephemeral=True)
+        except discord.HTTPException:
+            pass
 
     def write_health(self):
         raw = json.dumps(dict(self.watcher.snapshot(), last_thread_scan=self.thread_status.last_scan),

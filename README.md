@@ -74,7 +74,7 @@ The `ctf-tidy` console script remains as a deprecated alias and prints a notice.
 
 `/ctf submit` opens a modal with the flag and an optional note. The flag is never echoed in the channel. The confirmation card shows the challenge, the resolved status and a warning when the thread already has a confirmed flag; it expires after fifteen minutes.
 
-On confirm the bot stores the SHA-256 digest and an AES-GCM copy of the flag, records the submission, and renames the thread to `✅category - name` and archives it. Only a confirmed flag changes a thread status: a manual rename is audited and the recorded title is restored, because a rename does not record a solve. Write-ups are optional: `/ctf writeup add` stages Markdown plus up to five files (25 MB total) under `.runtime/inbox/`, posts it in the thread, and a manager accepts it into `writeups/writeup-<id>/` inside the challenge folder with a manifest entry.
+On confirm the bot stores the SHA-256 digest and an AES-GCM copy of the flag, records the submission, and renames the thread to `✅category - name` and archives it. Only a confirmed flag changes a thread status: a manual rename is audited and the recorded title is restored, because a rename does not record a solve. Write-ups are optional: `/ctf writeup add` stages Markdown plus up to two files (20 MB total) under `.runtime/inbox/`, posts it in the thread, and a manager accepts it into `writeups/writeup-<id>/` inside the challenge folder with a manifest entry.
 
 The flag key comes from `CTF_ARCHIVE_BOT_FLAG_KEY` when set; otherwise the bot creates `.runtime/flag.key` with mode 0600. When `cryptography` is unavailable the digest is still stored and the encrypted copy is skipped.
 

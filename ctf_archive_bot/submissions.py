@@ -19,8 +19,8 @@ from .menus import claim, drop_components, drop_view
 log = logging.getLogger(__name__)
 
 MAX_FLAG = 256
-MAX_FILES = 5
-MAX_UPLOAD = 25 * 1024 * 1024
+MAX_FILES = 2
+MAX_UPLOAD = 20 * 1024 * 1024
 SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -157,7 +157,7 @@ class Submissions:
                 data = await attachment.read()
                 total += len(data)
                 if total > MAX_UPLOAD:
-                    raise ValueError("Write-up attachments must stay under 25 MB in total.")
+                    raise ValueError("Write-up attachments must stay under 20 MB in total.")
                 name = safe_name(attachment.filename)
                 path = folder / name
                 path.write_bytes(data)
@@ -343,7 +343,7 @@ class WriteupModal(discord.ui.Modal):
         self.add_item(discord.ui.Label(text="Link", component=self.link, description="Optional."))
         self.add_item(discord.ui.Label(text="Visibility", component=self.visibility))
         self.add_item(discord.ui.Label(text="Attachments", component=self.files,
-                                       description="Up to 5 files, 25 MB in total."))
+                                       description="Up to 2 files, 20 MB in total."))
 
     async def on_submit(self, interaction):
         await interaction.response.defer(ephemeral=True)
