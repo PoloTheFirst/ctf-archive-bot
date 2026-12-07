@@ -107,5 +107,109 @@ class WidgetBuildTests(unittest.TestCase):
         self.assertTrue(view.children)
 
 
+class FakeResponse:
+    def __init__(self):
+        self.sent = []
+        self.edited = []
+        self.modal = None
+
+    async def send_message(self, content=None, **kwargs):
+        self.sent.append((content, kwargs))
+
+    async def edit_message(self, **kwargs):
+        self.edited.append(kwargs)
+
+    async def defer(self, **kwargs):
+        self.edited.append({"deferred": kwargs})
+
+    async def send_modal(self, modal):
+        self.modal = modal
+
+
+class FakeMessage:
+    def __init__(self):
+        self.edits = []
+
+    async def edit(self, **kwargs):
+        self.edits.append(kwargs)
+
+
+def click():
+    guild = SimpleNamespace(id=8)
+    return SimpleNamespace(user=SimpleNamespace(id=7), guild=guild, guild_id=guild.id,
+                           channel=SimpleNamespace(id=9), channel_id=9,
+                           message=FakeMessage(), response=FakeResponse())
+
+
+class MenuHandoffTests(unittest.IsolatedAsyncioTestCase):
+    async def test_picker_handoff_clears_its_controls(self):
+        picked = []
+
+        async def on_pick(interaction, key):
+            picked.append(key)
+
+        view = picker.Picker(SimpleNamespace(), interaction(), {KEY: entry()}, on_pick=on_pick,
+                             start=("4-bi0sCTF", "android"))
+        press = click()
+        select = view.children[0]
+        select._values = ["0"]
+        self.assertTrue(await view.interaction_check(press))
+        await select.callback(press)
+        self.assertEqual(picked, [KEY])
+        self.assertEqual(press.message.edits, [{"view": None}])
+
+    async def test_picker_answers_a_foreign_click(self):
+        view = picker.Picker(SimpleNamespace(), interaction(), {KEY: entry()})
+        press = click()
+        press.user = SimpleNamespace(id=99)
+        self.assertFalse(await view.interaction_check(press))
+        self.assertEqual(press.response.sent[0][1], {"ephemeral": True})
+
+    async def test_picker_timeout_clears_its_controls(self):
+        view = picker.Picker(SimpleNamespace(), interaction(), {KEY: entry()})
+        press = click()
+        await view.interaction_check(press)
+        await view.on_timeout()
+        self.assertEqual(press.message.edits, [{"view": None}])
+
+    async def test_download_form_clears_its_controls_on_package(self):
+        class FakeDownloads:
+            bot = SimpleNamespace(publisher=SimpleNamespace(current="4-bi0sCTF"))
+
+            async def enqueue(self, interaction, event, scope, transcript, challenge=None):
+                return "job-1"
+
+        form = downloads.DownloadForm(FakeDownloads(), interaction(), {KEY: entry()})
+        press = click()
+        self.assertTrue(await form.interaction_check(press))
+        await form.proceed(press)
+        self.assertEqual(press.message.edits, [{"view": None}])
+        self.assertIn("Packaging 4-bi0sCTF", press.response.sent[0][0])
+
+    async def test_writeup_choice_clears_its_controls_on_pick(self):
+        class FakeBot:
+            def __init__(self):
+                self.reviews = []
+
+            async def review_writeup(self, interaction, record, action):
+                self.reviews.append((record.id, action))
+
+        bot = FakeBot()
+        records = [SimpleNamespace(id=4, author_name="Polo", visibility="public")]
+        view = submissions.WriteupChoice(bot, interaction(), KEY, records, "accept")
+        press = click()
+        self.assertTrue(await view.interaction_check(press))
+        select = view.children[0]
+        select._values = ["0"]
+        await select.callback(press)
+        self.assertEqual(bot.reviews, [(4, "accept")])
+        self.assertEqual(press.message.edits, [{"view": None}])
+
+    async def test_writeup_choice_names_the_command(self):
+        records = [SimpleNamespace(id=4, author_name="Polo", visibility="public")]
+        view = submissions.WriteupChoice(SimpleNamespace(), interaction(), KEY, records, "accept")
+        self.assertEqual(view.content(), "1 write-up(s) waiting for /ctf writeup accept.")
+
+
 if __name__ == "__main__":
     unittest.main()

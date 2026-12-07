@@ -230,6 +230,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
     async def test_challenge_commands_pick_through_the_picker(self):
         bot = self.stub_bot()
         interaction = MagicMock(user=SimpleNamespace(id=3))
+        interaction.message = MagicMock(edit=AsyncMock())
         interaction.response.send_message = AsyncMock()
         interaction.response.edit_message = AsyncMock()
         await Bot.submit_flag(bot, interaction)
@@ -258,6 +259,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         bot = self.stub_bot()
         bot.submissions.accept_writeup = MagicMock(return_value="archive/4-current/misc/example/writeups/writeup-1")
         interaction = MagicMock(user=SimpleNamespace(id=3))
+        interaction.message = MagicMock(edit=AsyncMock())
         interaction.response.send_message = AsyncMock()
         interaction.response.edit_message = AsyncMock()
         interaction.response.defer = AsyncMock()
@@ -310,6 +312,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         bot.publisher.apply_status = AsyncMock(return_value="https://discord.com/channels/22/23")
         bot.submissions.open_modal = AsyncMock()
         interaction = MagicMock(user=SimpleNamespace(id=3), guild=SimpleNamespace(id=22))
+        interaction.message = MagicMock(edit=AsyncMock())
         interaction.response.edit_message = AsyncMock()
         interaction.response.defer = AsyncMock()
         interaction.edit_original_response = AsyncMock()

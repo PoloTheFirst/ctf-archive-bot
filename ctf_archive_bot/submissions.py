@@ -14,6 +14,7 @@ import discord
 from . import crypto
 from .archive import atomic_write, challenge_id, has_challenge_folder
 from .discord_sync import STATES, clip, marker, title
+from .menus import claim, drop_components, drop_view
 
 log = logging.getLogger(__name__)
 
@@ -236,6 +237,7 @@ class WriteupChoice(discord.ui.View):
         self.key = tuple(key)
         self.records = list(records)
         self.action = action
+        self.message = None
         select = discord.ui.Select(
             placeholder="Choose a write-up",
             options=[discord.SelectOption(label=clip(f"#{record.id} · {record.author_name or 'anonymous'} · "
@@ -244,16 +246,21 @@ class WriteupChoice(discord.ui.View):
 
         async def choose(interaction):
             self.stop()
+            await drop_components(interaction)
             await self.bot.review_writeup(interaction, self.records[int(select.values[0])], self.action)
 
         select.callback = choose
         self.add_item(select)
 
     def content(self):
-        return f"{len(self.records)} write-up(s) waiting for /ctf/{self.key[2]}."
+        return f"{len(self.records)} write-up(s) waiting for /ctf writeup {self.action}."
 
     async def interaction_check(self, interaction):
-        return interaction.user.id == self.owner
+        self.message = getattr(interaction, "message", None) or self.message
+        return await claim(interaction, self.owner)
+
+    async def on_timeout(self):
+        await drop_view(self.message)
 
     async def on_error(self, interaction, error, item):
         await self.bot.report_error(interaction, error)
@@ -310,6 +317,7 @@ class ReviewView(discord.ui.View):
 
     @discord.ui.button(label="Edit", style=discord.ButtonStyle.secondary)
     async def edit(self, interaction, button):
+        await drop_components(interaction)
         await interaction.response.send_modal(
             FlagModal(self.flow, self.entry, self.parent, self.flag, self.note))
         self.stop()

@@ -3,6 +3,7 @@ import discord
 
 from .archive import competition_order
 from .discord_sync import clip
+from .menus import claim, drop_components, drop_view
 from .state import STATES
 
 LABELS = ("competition", "category", "challenge")
@@ -25,6 +26,7 @@ class Picker(discord.ui.View):
         self.on_pick = on_pick or self.open_flag_form
         self.path = list(start)
         self.page = 0
+        self.message = None
         self.render()
 
     async def open_flag_form(self, interaction, key):
@@ -61,6 +63,7 @@ class Picker(discord.ui.View):
             value = visible[int(select.values[0])]
             if len(self.path) == 2:
                 self.stop()
+                await drop_components(interaction)
                 await self.on_pick(interaction, tuple(self.path + [value]))
                 return
             self.path.append(value)
@@ -92,7 +95,11 @@ class Picker(discord.ui.View):
             self.add_item(button)
 
     async def interaction_check(self, interaction):
-        return interaction.user.id == self.owner and interaction.guild_id == self.guild.id
+        self.message = getattr(interaction, "message", None) or self.message
+        return await claim(interaction, self.owner, self.guild.id)
+
+    async def on_timeout(self):
+        await drop_view(self.message)
 
     async def on_error(self, interaction, error, item):
         await self.bot.report_error(interaction, error)

@@ -10,6 +10,7 @@ from pathlib import Path
 import discord
 
 from .archive import competition_order
+from .menus import claim, drop_components, drop_view
 from .packaging import build_package
 from .picker import Picker
 from .pull import PullPlan
@@ -48,6 +49,7 @@ class DownloadForm(discord.ui.View):
         self.bot = downloads.bot
         self.owner = interaction.user.id
         self.entries = entries
+        self.message = None
         events = sorted({key[0] for key in entries}, key=competition_order)
         current = getattr(self.bot.publisher, "current", "")
         self.event = current if current in events else (events[0] if events else "")
@@ -93,6 +95,7 @@ class DownloadForm(discord.ui.View):
 
     async def proceed(self, interaction):
         if self.scope_value != "challenge":
+            await drop_components(interaction)
             await self.start(interaction, self.event, self.scope_value, self.transcript_value == "on")
             return
         subset = {key: entry for key, entry in self.entries.items() if key[0] == self.event}
@@ -103,6 +106,7 @@ class DownloadForm(discord.ui.View):
         await interaction.response.edit_message(content=picker.content(), view=picker)
 
     async def chosen(self, interaction, key):
+        await drop_components(interaction)
         await self.start(interaction, key[0], "challenge", self.transcript_value == "on", tuple(key))
 
     async def start(self, interaction, event, scope, transcript, challenge=None):
@@ -111,7 +115,11 @@ class DownloadForm(discord.ui.View):
             f"Packaging {event} ({SCOPES[scope]}). Job {job_id}. Use /ctf queue status for progress.", ephemeral=True)
 
     async def interaction_check(self, interaction):
-        return interaction.user.id == self.owner
+        self.message = getattr(interaction, "message", None) or self.message
+        return await claim(interaction, self.owner)
+
+    async def on_timeout(self):
+        await drop_view(self.message)
 
     async def on_error(self, interaction, error, item):
         await self.bot.report_error(interaction, error)
