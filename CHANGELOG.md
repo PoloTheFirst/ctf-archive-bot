@@ -13,6 +13,7 @@ Version 1.4.1 closes the gap that made `/ctf download` useless for anything larg
 - Added `challenge_entries()` and `open_picker()` to the bot and moved `/ctf submit`, `/ctf writeup add`, `/ctf writeup accept`, `/ctf writeup reject`, `/ctf flag show`, `/ctf flag revert` and `/ctf mark` onto the competition → category → challenge picker. `accept` and `reject` still take a write-up id for scripted use.
 - Added `WriteupChoice`, a select over the posted write-ups of the chosen challenge, with `Store.pending_writeups(challenge)` behind it.
 - Added `ctf_archive_bot/duplicates.py` and `tools/duplicates.py`: challenges that differ only by category are grouped by event and name, one copy is kept (handouts first, then category, event and name order), and the tool prints the collisions without touching the archive.
+- Added Markdown expansion to write-ups: a `.md` or `.markdown` attachment is posted in the thread as rendered Markdown (1800 characters per message, six messages, with a continued marker and a pointer to the file when it is longer) and folded into the archived `writeup.md` under its own filename heading.
 - Added `challenge` to `DownloadConfig`, so `POST /api/v1/archives` can request a single-challenge package.
 
 ### Changed
@@ -38,11 +39,11 @@ Version 1.4.1 closes the gap that made `/ctf download` useless for anything larg
 
 ### Tests
 
-- 208 application tests pass (160 before): 13 widget tests build every View and Modal and check every `discord` attribute the package references, 6 menu tests cover the hand-off, timeout and foreign-click paths, 4 cover an unclaimed click and the attachment limit; 11 download tests including the one-challenge package, the presigned button and the attach path; 9 duplicate tests; 7 publish tests against a loopback S3 stand-in with an independent SigV4 implementation; 15 Discord tests covering the picker on every converted command and the write-up select; the 1.4.0 channel routes keep their 19 tests.
+- 213 application tests pass (160 before): 5 cover Markdown expansion and attachment limits; 13 widget tests build every View and Modal and check every `discord` attribute the package references, 6 menu tests cover the hand-off, timeout and foreign-click paths, 4 cover an unclaimed click and the attachment limit; 11 download tests including the one-challenge package, the presigned button and the attach path; 9 duplicate tests; 7 publish tests against a loopback S3 stand-in with an independent SigV4 implementation; 15 Discord tests covering the picker on every converted command and the write-up select; the 1.4.0 channel routes keep their 19 tests.
 
 ### Verified
 
-- `python -m unittest discover -s tests -q` passes with 208 tests.
+- `python -m unittest discover -s tests -q` passes with 213 tests.
 - `python3 tools/version_code.py --check` prints `1.4.1 1040100` and exits 0.
 - `python3 tools/docs/manage.py check` exits 0 after `python3 tools/docs/manage.py refresh`.
 - `tools/duplicates.py` on the live catalog reports the two 4-bi0sCTF collisions (`The_Assailant`, `Zero_Hour`) and changes nothing.
