@@ -1,5 +1,5 @@
 """Append-only schema migrations keyed by PRAGMA user_version."""
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 MIGRATIONS = (
     (1, """
@@ -102,6 +102,10 @@ MIGRATIONS = (
             detail TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS audit_subject ON audit(subject, at);
+    """),
+    (3, """
+        ALTER TABLE archive_jobs ADD COLUMN artifact_sha256 TEXT;
+        ALTER TABLE archive_jobs ADD COLUMN artifact_bytes INTEGER;
     """),
 )
 

@@ -3,13 +3,17 @@
 Routes that touch the store are async on purpose: sqlite3 connections are thread affine,
 and the bot creates them on its event-loop thread.
 """
+import asyncio
 import base64
 import binascii
 import hashlib
 import hmac
 import json
 import re
+import secrets
 import shutil
+import sqlite3
+import tarfile
 import time
 import uuid
 from pathlib import Path
@@ -22,12 +26,19 @@ from pydantic import Field, ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .archive import atomic_write, component
-from .contracts import AlarmConfig, Payload, PullConfig
+from .alarms import end_alarm
+from .contracts import AlarmConfig, AlarmUpdate, Payload, PullConfig
 from .migrations import SCHEMA_VERSION
 from .pull import PullPlan
+from .version import API_VERSION, VERSION_CODE, __version__
 
 DEFAULT_CODES = {400: "bad_request", 403: "forbidden", 404: "not_found", 405: "method_not_allowed",
                  409: "conflict", 422: "invalid_request", 500: "internal_error", 503: "unavailable"}
+
+BOT_UNIT = "ctf-archive-bot.service"
+THREAD_CAP = 1000
+TICKET_TTL = 300
+CAPABILITIES = ("alarms", "archives", "ingest", "manifest", "meta", "metadata", "pull", "sync", "tickets")
 
 
 class BundleFile(Payload):
@@ -101,7 +112,8 @@ def _job_view(job):
     return {"id": job.id, "kind": job.kind, "state": job.state, "progress": job.progress,
             "total": job.total, "error": job.error, "created_at": job.created_at,
             "started_at": job.started_at, "finished_at": job.finished_at,
-            "artifact": _artifact_name(job.artifact)}
+            "artifact": _artifact_name(job.artifact),
+            "artifact_sha256": job.artifact_sha256, "artifact_bytes": job.artifact_bytes}
 
 
 def _alarm_view(alarm):
@@ -111,6 +123,150 @@ def _alarm_view(alarm):
             "mention": alarm.mention, "sync_event": bool(alarm.sync_event),
             "auto_crawl": bool(alarm.auto_crawl), "state": alarm.state,
             "created_at": alarm.created_at}
+
+class TicketBook:
+    """One-shot download tickets, bound to a job id and bounded by a TTL."""
+
+    def __init__(self, ttl=TICKET_TTL):
+        self.ttl = int(ttl)
+        self.tickets = {}
+
+    def prune(self, now=None):
+        stamp = int(time.time() if now is None else now)
+        for ticket, (_, expires) in list(self.tickets.items()):
+            if expires <= stamp:
+                self.tickets.pop(ticket, None)
+
+    def mint(self, job_id, now=None):
+        stamp = int(time.time() if now is None else now)
+        self.prune(stamp)
+        ticket = secrets.token_urlsafe(32)
+        self.tickets[ticket] = (str(job_id), stamp + self.ttl)
+        return ticket, stamp + self.ttl
+
+    def redeem(self, ticket, job_id, now=None):
+        stamp = int(time.time() if now is None else now)
+        entry = self.tickets.get(ticket)
+        if entry is None:
+            return False
+        bound, expires = entry
+        if expires <= stamp:
+            self.tickets.pop(ticket, None)
+            return False
+        if bound != str(job_id):
+            return False
+        self.tickets.pop(ticket, None)
+        return True
+
+
+def _caller_authenticated(request):
+    settings = getattr(request.app.state.bot, "settings", None)
+    token = str(getattr(settings, "api_token", "") or "").strip()
+    scheme, _, supplied = request.headers.get("authorization", "").partition(" ")
+    supplied = supplied.strip()
+    return bool(token) and scheme.lower() == "bearer" and hmac.compare_digest(
+        supplied.encode("utf-8"), token.encode("utf-8"))
+
+
+def _thread_usage(bot):
+    active = 0
+    guilds = getattr(bot, "guilds", None) or []
+    try:
+        channels = bot.store.channels(guilds[0].id, getattr(bot, "first_number", 0)) if guilds else {}
+        active = sum(len(bot.store.tracked_threads(parent)) for parent in channels.values())
+    except (AttributeError, TypeError, ValueError, sqlite3.Error):
+        active = 0
+    active = min(active, THREAD_CAP)
+    return {"active": active, "cap": THREAD_CAP, "headroom": max(0, THREAD_CAP - active)}
+
+
+def _health_snapshot(bot, authenticated):
+    watcher = getattr(bot, "watcher", None)
+    raw = {}
+    if watcher is not None and hasattr(watcher, "snapshot"):
+        raw = dict(watcher.snapshot())
+    online = bool(raw.get("online", getattr(bot, "online", False)))
+    thread_status = getattr(bot, "thread_status", None)
+    snapshot = {"online": online, "updated": int(raw.get("updated") or time.time()),
+                "watcher": str(raw.get("watcher", "") or ""), "pending": int(raw.get("pending") or 0),
+                "last_scan": int(raw.get("last_scan") or 0),
+                "competition": str(raw.get("competition", "") or ""),
+                "channel_url": raw.get("channel_url") if authenticated else None,
+                "last_thread_scan": int(getattr(thread_status, "last_scan", 0) or 0),
+                "unit": {"name": BOT_UNIT, "active": online}}
+    if authenticated:
+        snapshot["archive"] = raw.get("archive")
+    return snapshot
+
+
+def _type_name(value):
+    return str(getattr(value, "name", None) or value)
+
+
+def _discord_metadata(guild, limit, query, offset=0):
+    channels = list(getattr(guild, "channels", None) or [])
+    categories = list(getattr(guild, "categories", None) or [])
+    if not categories:
+        categories = [channel for channel in channels
+                      if _type_name(getattr(channel, "type", "")) == "category"]
+    rows = [{"id": int(channel.id), "name": str(getattr(channel, "name", "")),
+             "type": _type_name(getattr(channel, "type", "")),
+             "parent_id": getattr(channel, "parent_id", None),
+             "position": int(getattr(channel, "position", 0) or 0)} for channel in channels]
+    category_rows = [{"id": int(channel.id), "name": str(getattr(channel, "name", "")),
+                      "position": int(getattr(channel, "position", 0) or 0)} for channel in categories]
+    roles = [{"id": int(role.id), "name": str(getattr(role, "name", "")),
+              "color": int(getattr(role, "color", 0) or 0)}
+             for role in (getattr(guild, "roles", None) or [])]
+    needle = (query or "").strip().lower()
+    members = []
+    for member in getattr(guild, "members", None) or []:
+        name = str(getattr(member, "display_name", None) or getattr(member, "name", ""))
+        if needle and needle not in name.lower():
+            continue
+        members.append({"id": int(member.id), "display_name": name,
+                        "bot": bool(getattr(member, "bot", False))})
+    page = members[offset:offset + limit]
+    return {"channels": rows, "categories": category_rows, "roles": roles, "members": page,
+            "truncated": offset + len(page) < len(members)}
+
+
+def _artifact_path(bot, job):
+    if not job.artifact:
+        raise _fail(404, "artifact_missing", "this job has no artifact")
+    runtime = Path(bot.settings.runtime).resolve()
+    path = Path(job.artifact)
+    resolved = (path if path.is_absolute() else runtime / path).resolve()
+    if resolved != runtime and runtime not in resolved.parents:
+        raise _fail(403, "forbidden_path", "the artifact is outside the runtime directory")
+    if not resolved.is_file():
+        raise _fail(404, "artifact_missing", "the artifact is gone")
+    return resolved
+
+
+def _read_manifest(path):
+    try:
+        with tarfile.open(path, "r:gz") as archive:
+            for name in archive.getnames():
+                if name == "manifest.json" or name.endswith("/manifest.json"):
+                    member = archive.extractfile(name)
+                    if member is None:
+                        return None
+                    return json.loads(member.read().decode("utf-8"))
+    except (OSError, tarfile.TarError, ValueError):
+        return None
+    return None
+
+
+async def _run_sync(bot, job_id, runner):
+    store = bot.store
+    store.update_job(job_id, state="running", started_at=int(time.time()))
+    try:
+        await runner()
+    except Exception as error:
+        store.update_job(job_id, state="failed", error=str(error)[:500], finished_at=int(time.time()))
+        return
+    store.update_job(job_id, state="done", progress=1, total=1, finished_at=int(time.time()))
 
 
 def _token(request):
@@ -205,6 +361,8 @@ def create_app(bot):
     """Build the Control API around a live bot. Starting and stopping the server stays with the caller."""
     app = FastAPI(title="ctf-archive-bot control API")
     app.state.bot = bot
+    app.state.tickets = TicketBook()
+    app.state.tasks = set()
     api = APIRouter(prefix="/api/v1", dependencies=[Depends(_require_token)])
 
     @app.exception_handler(StarletteHTTPException)
@@ -222,21 +380,42 @@ def create_app(bot):
             raise _fail(503, "guild_unavailable", "the bot is not connected to a server")
         return guilds[0]
 
+    async def download_auth(request: Request):
+        ticket = request.query_params.get("ticket", "").strip()
+        if ticket:
+            if not app.state.tickets.redeem(ticket, request.path_params.get("job_id", "")):
+                raise _fail(403, "ticket_invalid",
+                            "the ticket is unknown, expired, already used or bound to another job")
+            return
+        await _require_token(request)
+
+    downloads_api = APIRouter(prefix="/api/v1", dependencies=[Depends(download_auth)])
+
     @app.get("/health")
-    async def health():
+    async def health(request: Request):
         jobs = bot.store.recent_jobs(50)
+        authenticated = _caller_authenticated(request)
         return {"status": "ok", "online": bool(getattr(bot, "online", False)),
                 "schema": SCHEMA_VERSION,
                 "thread_log": bool(getattr(bot.settings, "thread_log", False)),
                 "queued_pulls": sum(1 for job in jobs
-                                    if job.kind == "pull" and job.state in {"queued", "running"})}
+                                    if job.kind in {"pull", "crawl"} and job.state in {"queued", "running"}),
+                "api_version": API_VERSION, "bot_version": __version__,
+                "version_code": VERSION_CODE, "threads": _thread_usage(bot),
+                "snapshot": _health_snapshot(bot, authenticated)}
 
     @api.post("/pull", status_code=202)
     async def queue_pull(config: PullConfig):
         guild = guild_or_fail()
-        plan = PullPlan(event=config.event, guild=guild.id, channel=None, thread=None,
+        if config.scope == "thread" and not config.thread:
+            raise _fail(400, "thread_unsupported", "scope 'thread' requires a thread id")
+        plan = PullPlan(event=config.event, guild=guild.id, channel=None, thread=config.thread,
                         members=list(config.members), categories=config.categories or ["*"],
-                        scope=config.scope or "unfinished", mode="now", preset=config.preset or "")
+                        scope=config.scope or "unfinished", mode=config.mode, preset=config.preset or "")
+        if plan.mode in {"save", "both"}:
+            if not plan.preset:
+                raise _fail(400, "preset_required", "mode 'save' needs a preset name")
+            bot.store.save_preset(plan.guild, plan.event, plan.preset, plan.to_json(), 0)
         try:
             plan.entries = bot.pulls.resolve(guild, plan)
         except ValueError as exc:
@@ -271,25 +450,98 @@ def create_app(bot):
                             config.auto_crawl, 0)
         return {"alarm_id": alarm_id}
 
+    @api.patch("/alarms/{alarm_id}")
+    async def update_alarm(alarm_id: str, config: AlarmUpdate):
+        if bot.store.alarm(alarm_id) is None:
+            raise _fail(404, "alarm_not_found", "no alarm with that id")
+        fields = {name: getattr(config, name) for name in config.model_fields_set}
+        if not fields:
+            raise _fail(400, "empty_update", "provide end_at, sync_event or auto_crawl")
+        bot.store.set_alarm(alarm_id, **fields)
+        return _alarm_view(bot.store.alarm(alarm_id))
+
+    @api.delete("/alarms/{alarm_id}")
+    async def cancel_alarm(alarm_id: str):
+        if bot.store.alarm(alarm_id) is None:
+            raise _fail(404, "alarm_not_found", "no alarm with that id")
+        if not bot.store.cancel_alarm(alarm_id, 0):
+            raise _fail(409, "alarm_not_active", "the alarm is already closed")
+        return {"alarm_id": alarm_id, "state": "cancelled"}
+
+    @api.post("/alarms/{alarm_id}/run", status_code=202)
+    async def run_alarm(alarm_id: str):
+        alarm = bot.store.alarm(alarm_id)
+        if alarm is None:
+            raise _fail(404, "alarm_not_found", "no alarm with that id")
+        scheduler = getattr(getattr(bot, "alarms", None), "scheduler", None)
+        if scheduler is None:
+            raise _fail(503, "alarm_scheduler_unavailable", "the alarm scheduler is not running")
+        job_id = await scheduler.start_crawl(alarm, force=True)
+        if not job_id:
+            raise _fail(409, "no_matches", "no challenge threads match this alarm")
+        return {"job_id": job_id}
+
+    @api.post("/alarms/{alarm_id}/end")
+    async def finish_alarm(alarm_id: str):
+        alarm = bot.store.alarm(alarm_id)
+        if alarm is None:
+            raise _fail(404, "alarm_not_found", "no alarm with that id")
+        return _alarm_view(end_alarm(bot.store, alarm)) | {"ended": True}
+
     @api.get("/archives")
     async def list_archives(limit: int = 20):
         limit = max(1, min(limit, 200))
         return {"jobs": [_job_view(job) for job in bot.store.recent_jobs(limit)]}
 
-    @api.get("/archives/{job_id}/download")
-    async def download_archive(job_id: str):
+    @api.post("/archives/{job_id}/ticket", status_code=201)
+    async def mint_ticket(job_id: str):
         job = bot.store.job(job_id)
         if job is None:
             raise _fail(404, "job_not_found", "no job with that id")
         if not job.artifact:
             raise _fail(404, "artifact_missing", "this job has no artifact")
-        runtime = Path(bot.settings.runtime).resolve()
-        path = Path(job.artifact)
-        resolved = (path if path.is_absolute() else runtime / path).resolve()
-        if resolved != runtime and runtime not in resolved.parents:
-            raise _fail(403, "forbidden_path", "the artifact is outside the runtime directory")
-        if not resolved.is_file():
-            raise _fail(404, "artifact_missing", "the artifact is gone")
+        ticket, expires_at = app.state.tickets.mint(job_id)
+        return {"ticket": ticket, "expires_at": expires_at}
+
+    @api.get("/archives/{job_id}/manifest")
+    async def archive_manifest(job_id: str):
+        job = bot.store.job(job_id)
+        if job is None:
+            raise _fail(404, "job_not_found", "no job with that id")
+        manifest = await asyncio.to_thread(_read_manifest, _artifact_path(bot, job))
+        if manifest is None:
+            raise _fail(404, "manifest_missing", "the package has no readable manifest")
+        return manifest
+
+    @api.get("/meta")
+    async def meta():
+        return {"api_version": API_VERSION, "bot_version": __version__, "version_code": VERSION_CODE,
+                "schema": SCHEMA_VERSION, "capabilities": list(CAPABILITIES)}
+
+    @api.get("/discord/metadata")
+    async def discord_metadata(limit: int = 100, query: str = "", offset: int = 0):
+        guild = guild_or_fail()
+        return _discord_metadata(guild, max(1, min(limit, 1000)), query, max(0, min(offset, 10_000)))
+
+    @api.post("/sync", status_code=202)
+    async def start_sync():
+        guild = guild_or_fail()
+        runner = getattr(bot, "sync_now", None)
+        if not callable(runner):
+            raise _fail(503, "sync_unavailable", "this build cannot run a sync")
+        job_id = uuid.uuid4().hex[:12]
+        bot.store.create_job(job_id, "sync", guild.id, None, 0, "{}")
+        task = asyncio.create_task(_run_sync(bot, job_id, runner))
+        app.state.tasks.add(task)
+        task.add_done_callback(app.state.tasks.discard)
+        return {"job_id": job_id}
+
+    @downloads_api.get("/archives/{job_id}/download")
+    async def download_archive(job_id: str):
+        job = bot.store.job(job_id)
+        if job is None:
+            raise _fail(404, "job_not_found", "no job with that id")
+        resolved = _artifact_path(bot, job)
         return FileResponse(resolved, filename=resolved.name, media_type="application/octet-stream")
 
     @api.post("/ingest/challenges", status_code=202)
@@ -301,4 +553,5 @@ def create_app(bot):
         return _ingest(bot.settings, bundle)
 
     app.include_router(api)
+    app.include_router(downloads_api)
     return app

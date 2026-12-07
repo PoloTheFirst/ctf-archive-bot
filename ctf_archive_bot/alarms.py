@@ -308,18 +308,26 @@ class AlarmScheduler:
         if offset == 0:
             await self.start_crawl(alarm)
 
-    async def start_crawl(self, alarm):
-        if not int(alarm.auto_crawl or 0) or not self.bot.settings.feature("pull"):
-            return
+    async def start_crawl(self, alarm, force=False):
+        if not (force or int(alarm.auto_crawl or 0)) or not self.bot.settings.feature("pull"):
+            return None
         try:
             plan = PullPlan(event=alarm.event_slug, guild=int(alarm.guild), channel=int(alarm.channel),
                             thread=None, members=[], categories=["*"], scope="unfinished", mode="now",
                             preset="", entries=[])
             guild = self.bot.get_guild(int(alarm.guild))
             if guild is None:
-                return
+                return None
             plan.entries = self.bot.pulls.resolve(guild, plan)
             if plan.entries:
-                await self.bot.pulls.queue.enqueue(plan, actor=0)
+                return await self.bot.pulls.queue.enqueue(plan, actor=0, kind="crawl")
         except Exception:
             log.exception("Auto-crawl at T-0 failed for %s", alarm.event_slug)
+        return None
+
+
+def end_alarm(store, alarm, now=None):
+    """Close an event alarm by stamping its end and marking it complete."""
+    stamp = int(time.time() if now is None else now)
+    store.set_alarm(alarm.id, end_at=stamp, state="complete")
+    return store.alarm(alarm.id) or alarm

@@ -5,6 +5,7 @@ import json
 import logging
 import time
 import uuid
+from pathlib import Path
 
 import discord
 from discord import app_commands
@@ -16,6 +17,24 @@ from .thread_log import capture
 log = logging.getLogger(__name__)
 
 SCOPES = {"unfinished": "Unfinished only", "all": "All challenges"}
+PACKAGE_TTL_HOURS = 168
+
+
+def sweep_packages(directory, ttl_hours=PACKAGE_TTL_HOURS, now=None):
+    """Delete packaged archives older than the retention window."""
+    cutoff = int(time.time() if now is None else now) - max(1, int(ttl_hours)) * 3600
+    removed = []
+    folder = Path(directory)
+    if not folder.is_dir():
+        return removed
+    for package in folder.glob("*.tar.gz"):
+        try:
+            if int(package.stat().st_mtime) < cutoff:
+                package.unlink()
+                removed.append(package.name)
+        except OSError:
+            log.warning("Cannot remove expired package %s", package)
+    return removed
 
 
 class DownloadModal(discord.ui.Modal):
@@ -57,8 +76,17 @@ class Downloads:
         self.task = None
 
     def start(self):
+        self.sweep()
         self.task = asyncio.create_task(self.run())
         return self.task
+
+    def sweep(self):
+        ttl = getattr(self.bot.settings, "package_ttl_hours", PACKAGE_TTL_HOURS) or PACKAGE_TTL_HOURS
+        try:
+            return sweep_packages(self.bot.settings.runtime / "packages", ttl)
+        except OSError:
+            log.warning("Cannot sweep expired packages")
+            return []
 
     async def enqueue(self, interaction, event, scope, thread_log):
         job_id = uuid.uuid4().hex[:12]
@@ -78,6 +106,7 @@ class Downloads:
                 self.bot.store.update_job(job_id, state="failed", error=str(error)[:500],
                                           finished_at=int(time.time()))
             finally:
+                self.sweep()
                 self.items.task_done()
 
     async def execute(self, job_id):
@@ -115,7 +144,8 @@ class Downloads:
             build_package, self.bot.archive, destination, event=config["event"], scope=config["scope"],
             entries=pairs, thread_logs=logs, include_thread_log=config["thread_log"])
         self.bot.store.update_job(job_id, state="done", progress=len(entries), total=len(entries),
-                                  artifact=str(destination), finished_at=int(time.time()))
+                                  artifact=str(destination), artifact_sha256=result.get("sha256"),
+                                  artifact_bytes=result.get("bytes"), finished_at=int(time.time()))
         await self.announce(job, destination, result)
 
     async def announce(self, job, destination, result):
