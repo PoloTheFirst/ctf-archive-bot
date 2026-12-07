@@ -53,12 +53,29 @@ class DownloadConfig(Payload):
         return list(value)
 
 
+class MentionConfig(Payload):
+    """Who one broadcast may ping; the console sends ids, never names."""
+
+    users: list[int] = Field(default_factory=list, max_length=25)
+    roles: list[int] = Field(default_factory=list, max_length=25)
+    everyone: bool = False
+
+    @field_validator("users", "roles")
+    @classmethod
+    def _mention_ids(cls, values):
+        for value in values:
+            if value <= 0:
+                raise ValueError("mention ids must be positive")
+        return values
+
+
 class MessageConfig(Payload):
     """A console broadcast to one allow-listed channel."""
 
     channel: int
     content: str = Field(min_length=1, max_length=2000)
     dry_run: bool = False
+    mentions: MentionConfig | None = None
 
     @field_validator("channel")
     @classmethod

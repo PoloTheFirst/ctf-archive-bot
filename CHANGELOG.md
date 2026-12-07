@@ -15,6 +15,8 @@ Version 1.4.1 closes the gap that made `/ctf download` useless for anything larg
 - Added `ctf_archive_bot/duplicates.py` and `tools/duplicates.py`: challenges that differ only by category are grouped by event and name, one copy is kept (handouts first, then category, event and name order), and the tool prints the collisions without touching the archive.
 - Added Markdown expansion to write-ups: a `.md` or `.markdown` attachment is posted in the thread as rendered Markdown (1800 characters per message, six messages, with a continued marker and a pointer to the file when it is longer) and folded into the archived `writeup.md` under its own filename heading.
 - Added `challenge` to `DownloadConfig`, so `POST /api/v1/archives` can request a single-challenge package.
+- Added `MentionConfig` (`users`, `roles`, `everyone`) to `POST /api/v1/messages` and the `mentions` capability to `/api/v1/meta`, so one broadcast can ping up to 25 members, 25 roles, or everyone.
+- Added the mention counts and the `everyone` flag to the broadcast preview, the send response and the audit detail.
 
 ### Changed
 
@@ -23,6 +25,7 @@ Version 1.4.1 closes the gap that made `/ctf download` useless for anything larg
 - Changed `build_package` to return `challenges` (the number of packaged challenges) beside `files` (the number of manifest files).
 - Changed the download job configuration to carry `challenge`; such a job resolves scope `all` and narrows it to that key.
 - Changed every listing that feeds a picker to collapse duplicates before the view is built.
+- Changed the broadcast send to build `discord.AllowedMentions` from the request: the route no longer refuses `@everyone` and `@here`; a message sent without `mentions` still pings nobody, whatever the body says.
 
 ### Fixed
 
@@ -41,11 +44,11 @@ Version 1.4.1 closes the gap that made `/ctf download` useless for anything larg
 
 ### Tests
 
-- 218 application tests pass (160 before): 2 cover the flag line in the solve message; 7 cover the download form including the in-place challenge drill-down; 5 cover Markdown expansion and attachment limits; 13 widget tests build every View and Modal and check every `discord` attribute the package references, 6 menu tests cover the hand-off, timeout and foreign-click paths, 4 cover an unclaimed click and the attachment limit; 11 download tests including the one-challenge package, the presigned button and the attach path; 9 duplicate tests; 7 publish tests against a loopback S3 stand-in with an independent SigV4 implementation; 15 Discord tests covering the picker on every converted command and the write-up select; the 1.4.0 channel routes keep their 19 tests.
+- 220 application tests pass (160 before): 2 cover the flag line in the solve message; 7 cover the download form including the in-place challenge drill-down; 5 cover Markdown expansion and attachment limits; 13 widget tests build every View and Modal and check every `discord` attribute the package references, 6 menu tests cover the hand-off, timeout and foreign-click paths, 4 cover an unclaimed click and the attachment limit; 11 download tests including the one-challenge package, the presigned button and the attach path; 9 duplicate tests; 7 publish tests against a loopback S3 stand-in with an independent SigV4 implementation; 15 Discord tests covering the picker on every converted command and the write-up select; the 1.4.0 channel routes keep their 19 tests.
 
 ### Verified
 
-- `python -m unittest discover -s tests -q` passes with 218 tests.
+- `python -m unittest discover -s tests -q` passes with 220 tests, including three that pin the mention payload, the silence of a mention-less send and the rejection of a non-positive id.
 - `python3 tools/version_code.py --check` prints `1.4.1 1040100` and exits 0.
 - `python3 tools/docs/manage.py check` exits 0 after `python3 tools/docs/manage.py refresh`.
 - `tools/duplicates.py` on the live catalog reports the two 4-bi0sCTF collisions (`The_Assailant`, `Zero_Hour`) and changes nothing.

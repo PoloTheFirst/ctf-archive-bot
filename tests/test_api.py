@@ -355,8 +355,8 @@ class ApiTests(unittest.TestCase):
                          (API_VERSION, __version__, VERSION_CODE))
         self.assertEqual(body["schema"], SCHEMA_VERSION)
         self.assertEqual(body["capabilities"], ["alarms", "archives", "channels", "ingest", "manifest",
-                                                 "messages", "meta", "metadata", "package", "pull",
-                                                 "sync", "tickets"])
+                                                 "messages", "mentions", "meta", "metadata", "package",
+                                                 "pull", "sync", "tickets"])
         self.assertEqual(body["broadcast"], {"channels": [], "source": "none"})
         unauthorized = self.client.get("/api/v1/meta")
         self.assertEqual((unauthorized.status_code, unauthorized.json()["error"]),
@@ -886,7 +886,7 @@ class BroadcastTests(unittest.TestCase):
         self.assertTrue(body["dry_run"])
         self.assertEqual(body["channel_name"], "announcements")
         self.assertEqual(body["characters"], len("doors open in ten minutes"))
-        self.assertEqual(body["mentions"], "none")
+        self.assertEqual(body["mentions"], {"users": 0, "roles": 0, "everyone": False})
         self.assertNotIn("message_id", body)
         channel.send.assert_not_awaited()
 
@@ -910,14 +910,41 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][2], "message.send")
 
-    def test_broadcast_refuses_a_mass_mention(self):
+    def test_broadcast_passes_the_mentions_it_was_given(self):
         channel = self.channel()
         client = self.build([7], channel)
-        for text in ("@everyone doors open", "hey @here"):
-            response = client.post("/api/v1/messages", json={"channel": 7, "content": text},
-                                   headers=self.auth)
-            self.assertEqual(response.status_code, 400)
-            self.assertEqual(response.json()["error"], "mass_mention_refused")
+        payload = {"channel": 7, "content": "@everyone doors open",
+                   "mentions": {"users": [11, 12], "roles": [21], "everyone": True}}
+        response = client.post("/api/v1/messages", json=payload, headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["mentions"],
+                         {"users": 2, "roles": 1, "everyone": True})
+        allowed = channel.send.await_args.kwargs["allowed_mentions"]
+        self.assertEqual(allowed.users, [11, 12])
+        self.assertEqual(allowed.roles, [21])
+        self.assertTrue(allowed.everyone)
+        rows = self.store.audit_trail("channel:7")
+        self.assertIn("mentions users=2 roles=1 everyone=True", rows[0][3])
+
+    def test_a_broadcast_without_mentions_pings_nothing(self):
+        channel = self.channel()
+        client = self.build([7], channel)
+        response = client.post("/api/v1/messages",
+                               json={"channel": 7, "content": "@everyone but silent"},
+                               headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        allowed = channel.send.await_args.kwargs["allowed_mentions"]
+        self.assertFalse(allowed.everyone)
+        self.assertEqual((allowed.users, allowed.roles), ([], []))
+
+    def test_broadcast_refuses_a_non_positive_mention_id(self):
+        channel = self.channel()
+        client = self.build([7], channel)
+        response = client.post("/api/v1/messages",
+                               json={"channel": 7, "content": "hi",
+                                     "mentions": {"users": [0]}},
+                               headers=self.auth)
+        self.assertEqual(response.status_code, 422)
         channel.send.assert_not_awaited()
 
     def test_broadcast_stops_at_ten_messages_a_minute(self):

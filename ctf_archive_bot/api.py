@@ -47,11 +47,10 @@ CHANNEL_NAME_CAP = 90
 CHANNEL_TOPIC = "ctf-archive/competition/"
 BINDABLE_TYPES = {"text", "news", "announcement", "forum"}
 BROADCAST_TYPES = {"text", "news", "announcement"}
-CAPABILITIES = ("alarms", "archives", "channels", "ingest", "manifest", "messages", "meta",
-                "metadata", "package", "pull", "sync", "tickets")
+CAPABILITIES = ("alarms", "archives", "channels", "ingest", "manifest", "messages", "mentions",
+                "meta", "metadata", "package", "pull", "sync", "tickets")
 BROADCAST_LIMIT = 10
 BROADCAST_WINDOW = 60
-MASS_MENTIONS = ("@everyone", "@here")
 
 
 class BundleFile(Payload):
@@ -781,23 +780,31 @@ def create_app(bot):
         if config.channel not in allowed:
             raise _fail(400, "channel_not_allowed", "that channel is not on the broadcast allow-list")
         text = config.content.strip()
-        if any(token in text.casefold() for token in MASS_MENTIONS):
-            raise _fail(400, "mass_mention_refused", "a broadcast may not mention everyone or here")
         lookup = getattr(bot, "get_channel", None)
         channel = lookup(config.channel) if callable(lookup) else None
         if channel is None:
             raise _fail(404, "channel_not_found", "the bot cannot see that channel")
+        mentions = config.mentions
+        users = list(mentions.users) if mentions else []
+        roles = list(mentions.roles) if mentions else []
+        everyone = bool(mentions.everyone) if mentions else False
         view = {"channel": config.channel, "channel_name": str(getattr(channel, "name", "")),
-                "characters": len(text), "mentions": "none"}
+                "characters": len(text),
+                "mentions": {"users": len(users), "roles": len(roles), "everyone": everyone}}
         if config.dry_run:
             return {"dry_run": True, **view}
         if not _rate_allows(app.state):
             raise _fail(429, "rate_limited", f"at most {BROADCAST_LIMIT} broadcasts a minute")
+        allowed = discord.AllowedMentions(users=users, roles=roles, everyone=everyone,
+                                          replied_user=False)
         try:
-            sent = await channel.send(content=text, allowed_mentions=discord.AllowedMentions.none())
+            sent = await channel.send(content=text, allowed_mentions=allowed)
         except discord.HTTPException as exc:
             raise _fail(502, "send_failed", str(exc)[:200]) from None
-        bot.store.audit(0, "message.send", f"channel:{config.channel}", text[:500])
+        detail = text[:500]
+        if users or roles or everyone:
+            detail = f"{detail} | mentions users={len(users)} roles={len(roles)} everyone={everyone}"
+        bot.store.audit(0, "message.send", f"channel:{config.channel}", detail)
         return {**view, "message_id": int(getattr(sent, "id", 0)), "sent_at": int(time.time())}
 
     @downloads_api.get("/archives/{job_id}/download")
