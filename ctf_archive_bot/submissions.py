@@ -121,10 +121,10 @@ class Submissions:
         bot.store.audit(interaction.user.id, "flag.confirm", marker(entry), f"submission={ident}")
         async with bot.work:
             link = await bot.publisher.apply_status(parent, entry, target)
-        await self.announce(interaction, entry, parent, target, digest, note)
+        await self.announce(interaction, entry, parent, target, digest, note, flag)
         return link
 
-    async def announce(self, interaction, entry, parent, target, digest, note):
+    async def announce(self, interaction, entry, parent, target, digest, note, flag=None):
         card = self.bot.store.card(parent.id, entry.identifier)
         if not card or not card.message:
             return
@@ -136,7 +136,7 @@ class Submissions:
         who = getattr(interaction.user, "display_name", interaction.user.name)
         lines = [f"{STATES[target][1]} **{clean_text(entry.key[2], 120)}** solved by "
                  f"{clean_text(who, 60)} · <t:{int(time.time())}:f>",
-                 f"Flag sha256 · {digest[:16]}…"]
+                 f"Flag · {clean_text(flag, MAX_FLAG)}" if flag else f"Flag sha256 · {digest[:16]}…"]
         if note:
             lines.append(f"> {clean_text(note, 400)}")
         lines.append("Write-up is optional: /ctf writeup opens the form.")

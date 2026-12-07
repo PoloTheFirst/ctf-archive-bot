@@ -31,6 +31,7 @@ Version 1.4.1 closes the gap that made `/ctf download` useless for anything larg
 - Fixed the write-up review path selecting nothing: write-ups are stored under the challenge digest, and the new pending-query uses it.
 - Fixed `/ctf writeup add` answering "Update incomplete" once the challenge was picked: the write-up modal used `discord.ui.StringSelect`, which discord.py 2.7.1 does not have, so the form never opened.
 - Fixed a picked menu answering "didn't respond in time" after it had finished, timed out or been invalidated by a restart: every menu now clears its controls when it hands off, on timeout, and answers a click that belongs to another member.
+- Fixed the solve message hiding the flag: `/ctf update` reported only a `Flag sha256` prefix, and now prints the submitted flag itself, falling back to the digest only when none is supplied.
 - Fixed the remaining silent clicks: an interaction that no menu claims any more now gets "That menu is out of date. Run the command again for a fresh one." instead of Discord's generic timing-out card, and the unhandled click is logged with its message id.
 
 ### Removed
@@ -39,11 +40,11 @@ Version 1.4.1 closes the gap that made `/ctf download` useless for anything larg
 
 ### Tests
 
-- 213 application tests pass (160 before): 5 cover Markdown expansion and attachment limits; 13 widget tests build every View and Modal and check every `discord` attribute the package references, 6 menu tests cover the hand-off, timeout and foreign-click paths, 4 cover an unclaimed click and the attachment limit; 11 download tests including the one-challenge package, the presigned button and the attach path; 9 duplicate tests; 7 publish tests against a loopback S3 stand-in with an independent SigV4 implementation; 15 Discord tests covering the picker on every converted command and the write-up select; the 1.4.0 channel routes keep their 19 tests.
+- 215 application tests pass (160 before): 2 cover the flag line in the solve message; 5 cover Markdown expansion and attachment limits; 13 widget tests build every View and Modal and check every `discord` attribute the package references, 6 menu tests cover the hand-off, timeout and foreign-click paths, 4 cover an unclaimed click and the attachment limit; 11 download tests including the one-challenge package, the presigned button and the attach path; 9 duplicate tests; 7 publish tests against a loopback S3 stand-in with an independent SigV4 implementation; 15 Discord tests covering the picker on every converted command and the write-up select; the 1.4.0 channel routes keep their 19 tests.
 
 ### Verified
 
-- `python -m unittest discover -s tests -q` passes with 213 tests.
+- `python -m unittest discover -s tests -q` passes with 215 tests.
 - `python3 tools/version_code.py --check` prints `1.4.1 1040100` and exits 0.
 - `python3 tools/docs/manage.py check` exits 0 after `python3 tools/docs/manage.py refresh`.
 - `tools/duplicates.py` on the live catalog reports the two 4-bi0sCTF collisions (`The_Assailant`, `Zero_Hour`) and changes nothing.
