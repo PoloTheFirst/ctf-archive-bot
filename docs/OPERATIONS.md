@@ -5,3 +5,11 @@ Use [Set up the workstation](../README.md#set-up-the-workstation) for the archiv
 ## Local verification
 
 From the checkout root, use [Quick Commands](../README.md#quick-commands). Run release identity and documentation checks from [the maintainer workflow](maintainers/WORKFLOW.md).
+
+## Package retention
+
+Packages are written to `.runtime/packages/`. The downloader removes `.tar.gz` files older than `CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS` (default 168) at startup and after every package job. A finished job keeps its recorded digest and byte count after the file is removed, so the archive list still explains what was built.
+
+## Console hand-off
+
+`GET /api/v1/meta` reports the API version, bot version, version code and schema the console is talking to, together with the capability list. A client that cannot attach a bearer header to a file download mints a ticket with `POST /api/v1/archives/{job_id}/ticket` and redeems it once through `?ticket=` within 300 seconds.

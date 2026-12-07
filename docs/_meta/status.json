@@ -1,17 +1,17 @@
 {
-  "reviewedOn": "2026-12-07",
+  "reviewedOn": "2026-12-08",
   "timeZone": "Asia/Hong_Kong",
   "facts": [
     {
       "subject": "Current release",
-      "value": "CTF Archive Bot 1.1.0 (code 1010000) adds pull presets and queueing, flag-gated solve status, write-ups, event alarms, deterministic archive packages and the loopback Control API."
+      "value": "CTF Archive Bot 1.2.0 (code 1020000) adds the console linkage delta: release metadata, Discord metadata, alarm run/end/update, a triggered sync, one-shot download tickets, package manifests, artifact digests and package retention."
     },
     {
       "subject": "Local verification",
-      "value": "94 application tests, the version check and the documentation check passed in this checkout."
+      "value": "111 application tests, the version check and the documentation check passed in this worktree."
     }
   ],
   "nextSteps": [
-    "Publish release/v1.1.0, then deploy it to the live CachyOS workstation service and sync the Discord commands."
+    "Review feat/v1.2.0-delta, then publish and deploy it before the console starts rendering the new surface."
   ]
 }
