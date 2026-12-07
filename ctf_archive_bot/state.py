@@ -122,6 +122,20 @@ class Store:
             self.db.execute("INSERT INTO channels VALUES(?,?,?) ON CONFLICT(guild,event) "
                             "DO UPDATE SET channel=excluded.channel", (guild, event, channel))
 
+    def unbind(self, guild, event):
+        with self.db:
+            return self.db.execute("DELETE FROM channels WHERE guild=? AND event=?",
+                                   (guild, event)).rowcount
+
+    def setting(self, key, default=None):
+        row = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def remember(self, key, value):
+        with self.db:
+            self.db.execute("INSERT INTO settings(key,value) VALUES(?,?) "
+                            "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+
     def card(self, parent, key):
         row = self.db.execute("SELECT parent,message,signature,status,applied FROM cards "
                               "WHERE parent=? AND key=?", (parent, key)).fetchone()
