@@ -65,7 +65,7 @@ class DownloadTests(unittest.TestCase):
         self.addCleanup(self.store.db.close)
         self.store.bind(1, self.key[0], 2)
         self.bot.guilds = [SimpleNamespace(id=1)]
-        self.bot.settings.api_token = "secret"
+        self.bot.settings.control_credential = "secret"
         self.bot.downloads = self.downloads
         client = TestClient(create_app(self.bot))
         self.addCleanup(client.close)

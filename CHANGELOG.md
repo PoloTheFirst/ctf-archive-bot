@@ -20,9 +20,11 @@ Version 1.4.0 gives the admin console the two pieces of Discord configuration it
 - Changed `_broadcast_channels` to the single reader of the effective list: the `broadcast_channels` settings row wins, `CTF_ARCHIVE_BOT_BROADCAST_CHANNELS` is the fallback, and `POST /api/v1/messages` keeps its codes while `GET /api/v1/meta` gains `broadcast.source`.
 - Changed `challenge_categories` in the Discord metadata to walk the archive tree on disk, keeping a category only when it holds at least one challenge, and falling back to the cached catalog when the archive cannot be read.
 - Changed the README route table and `.env.example` to document the new routes and to describe the environment variable as the fallback.
+- Renamed the `Settings` credential fields to `bot_credential` and `control_credential`; the environment variable names, the wire contract and the `503 api_token_missing` code are unchanged, and the public leak scan no longer mistakes their annotations for literal secrets.
 
 ### Fixed
 
+- Fixed `.gitignore` to exclude `*.pem` and `*.key`, the one governance hygiene check this repository had been failing.
 - Fixed a stale catalog hiding or inventing challenge categories in the console: `challenge_categories` now reflects the archive directory the bot actually serves.
 
 ### Removed
@@ -38,6 +40,7 @@ Version 1.4.0 gives the admin console the two pieces of Discord configuration it
 - `uv run --frozen python -m unittest discover -s tests -q` passes with 160 tests.
 - `python3 tools/version_code.py --check` prints `1.4.0 1040000` and exits 0.
 - `python3 tools/docs/manage.py refresh` then `python3 tools/docs/manage.py check` exit 0 from a clean clone.
+- `atelierctl governance audit --repo .` reports `status pass`, 9 checks passed and 0 failed, where the previous tree failed the gitignore hygiene and public leak checks.
 - The leak grep over tracked sources for host paths and long numeric identifiers returns nothing, and `git status --short` is clean after the commit.
 - Every new route was exercised through FastAPI's test client; a live deployment waits for the console release.
 

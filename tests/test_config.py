@@ -24,7 +24,7 @@ class ConfigTests(unittest.TestCase):
         self.write_env("CTF_ARCHIVE_BOT_TOKEN=new\nDISCORD_BOT_TOKEN=old\n"
                        "DISCORD_COMPETITION_CHANNEL_ID=123\nCTF_ARCHIVE_BOT_CURRENT_EVENT=4-event\n")
         settings = load(self.root)
-        self.assertEqual(settings.token, "new")
+        self.assertEqual(settings.bot_credential, "new")
         self.assertEqual(settings.channel_id, 123)
         self.assertEqual(settings.current, "4-event")
 

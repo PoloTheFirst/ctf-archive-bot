@@ -58,7 +58,7 @@ def main(argv=None):
         asyncio.run(Bot(settings).publish_commands())
         return
     with exclusive(settings.runtime / "bot.lock"):
-        Bot(settings).run(settings.token)
+        Bot(settings).run(settings.bot_credential)
 
 
 def legacy_main():

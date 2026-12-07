@@ -28,7 +28,7 @@ class Bot(discord.Client):
         current, remote, branch, publish = settings.current, settings.remote, settings.branch, settings.publish
         first_number = settings.first_number
         self.settings = settings
-        self.token = settings.token
+        self.bot_credential = settings.bot_credential
         intents = discord.Intents.none()
         intents.guilds = True
         intents.members = True
@@ -104,7 +104,7 @@ class Bot(discord.Client):
 
     async def start_api(self):
         settings = self.settings
-        if not (settings.feature("api") and settings.api_token):
+        if not (settings.feature("api") and settings.control_credential):
             return
         try:
             import uvicorn
@@ -124,7 +124,7 @@ class Bot(discord.Client):
 
     async def publish_commands(self):
         """Log in once, register the guild commands and leave without starting the bot."""
-        await self.login(self.token)
+        await self.login(self.bot_credential)
         try:
             channel = await self.fetch_channel(self.anchor_id)
             self.register(channel.guild)

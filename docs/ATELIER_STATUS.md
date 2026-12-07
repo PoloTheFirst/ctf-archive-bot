@@ -1,1 +1,1 @@
-1.1.0 is published at PoloTheFirst/ctf-archive-bot and deployed to the live Discord bot on the workstation; 94 application tests, the version check and the documentation check passed on release/v1.1.0.
+1.4.0 is prepared on a local branch: the console can now bind a competition event to a Discord channel and replace the broadcast allow-list over the Control API, metadata reports challenge threads and on-disk challenge categories, 160 application tests pass, the version check prints 1.4.0 1040000, and the governance audit reports 9 passed and 0 failed.
