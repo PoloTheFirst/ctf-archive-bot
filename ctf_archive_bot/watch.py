@@ -41,7 +41,7 @@ def discover(archive, first_number):
     return found, waiting
 
 
-def open_release(archive, repo, key, expected, first_number):
+def open_release(archive, repo, key, expected, first_number, runtime=None):
     """Keep the opened inode for upload while allowing the crawler to replace its files."""
     folder = archive.joinpath(*key)
     package = None
@@ -60,7 +60,7 @@ def open_release(archive, repo, key, expected, first_number):
                 package = (folder / PACKAGE).open("rb")
                 if file_stamp(os.fstat(package.fileno())) != files[PACKAGE]:
                     raise ValueError("Handout changed during discovery")
-        runtime = repo / ".runtime"
+        runtime = runtime or repo / ".runtime"
         with exclusive(runtime / "refresh.lock"):
             entries = read_catalog(runtime / CATALOG, first_number)
             entries[key] = entry
@@ -160,7 +160,7 @@ class ArchiveWatcher:
                         parents[event] = await bot.publisher.parent(anchor, event, bot.store.channels(anchor.guild.id))
                     parent = parents[event]
                     entry, package = await asyncio.to_thread(open_release, bot.archive, bot.repo, key, stamp,
-                                                            bot.first_number)
+                                                            bot.first_number, bot.settings.runtime)
                     try:
                         def current():
                             return has_challenge_folder(bot.archive, key)
@@ -187,7 +187,7 @@ class ArchiveWatcher:
                 errors.append(f"{key[2]} ({type(exc).__name__})")
                 log.warning("Will retry %s: %s", key, exc)
         async with bot.work:
-            catalog = read_catalog(bot.repo / ".runtime" / CATALOG, bot.first_number)
+            catalog = read_catalog(bot.settings.runtime / CATALOG, bot.first_number)
             bot.store.retire_moved(anchor.guild.id, bot.archive, catalog, found)
         self.state = "Retrying " + errors[0] if errors else ("Waiting for files to settle" if self.pending else idle_state)
 

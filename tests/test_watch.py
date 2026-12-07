@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 
 from ctf_archive_bot.archive import Handout, challenge_id, read_catalog
+from ctf_archive_bot.config import load
 from ctf_archive_bot.discord_sync import Publisher
 from ctf_archive_bot.state import Store
 from ctf_archive_bot.sync import reconcile
@@ -35,7 +36,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.messages = []
         self.uploads = []
         self.bot = MagicMock(archive=self.archive, repo=self.repo, first_number=4, anchor_id=22, store=self.store,
-                             user=SimpleNamespace(id=7), work=asyncio.Lock())
+                             settings=load(self.repo, local=True), user=SimpleNamespace(id=7), work=asyncio.Lock())
         self.bot.publisher.current = "4-event"
         self.parent = self.bot.get_channel.return_value
         self.parent.id = 22

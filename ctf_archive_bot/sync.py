@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .archive import atomic_write, encode, read_catalog, scan, competition_number
+from .config import load as load_config
 
 CATALOG = "catalog.json"
 
@@ -44,8 +45,9 @@ class Refresh:
     github_changed: bool
 
 
-def reconcile(repo, archive, remote="", branch="main", publish=False, first_number=0):
-    runtime = repo / ".runtime"
+def reconcile(repo, archive, remote="", branch="main", publish=False, first_number=0, runtime=None):
+    if runtime is None:
+        runtime = load_config(repo).runtime
     with exclusive(runtime / "refresh.lock"):
         previous = read_catalog(runtime / CATALOG, first_number)
         seed = read_catalog(repo / CATALOG, first_number)

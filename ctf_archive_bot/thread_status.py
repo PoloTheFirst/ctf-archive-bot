@@ -17,7 +17,7 @@ class ThreadStatusSync:
         self.last_scan = 0
 
     def tracked(self, channels):
-        catalog = read_catalog(self.bot.repo / ".runtime" / CATALOG, self.bot.first_number)
+        catalog = read_catalog(self.bot.settings.runtime / CATALOG, self.bot.first_number)
         paths = {parent: {} for parent in channels.values()}
         for key, entry in catalog.items():
             if key[0] in channels and has_challenge_folder(self.bot.archive, key):
@@ -47,7 +47,7 @@ class ThreadStatusSync:
             # Only a confirmed flag may change status (D8). A hand edit is reverted and audited.
             get_channel = getattr(self.bot, "get_channel", lambda _id: None)
             channel = get_channel(parent)
-            entry = read_catalog(self.bot.repo / ".runtime" / CATALOG, self.bot.first_number).get(path)
+            entry = read_catalog(self.bot.settings.runtime / CATALOG, self.bot.first_number).get(path)
             self.bot.store.audit(0, "status.manual", "/".join(path),
                                  "title changed without a confirmed flag")
             if channel is not None and entry is not None:

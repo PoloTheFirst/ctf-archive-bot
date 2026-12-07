@@ -115,7 +115,7 @@ class PullQueue:
         added = failed = done = 0
         for entry in plan.entries:
             parent = guild.get_channel(entry["parent"]) or await self.bot.fetch_channel(entry["parent"])
-            challenge = read_catalog(self.bot.repo / ".runtime" / CATALOG, self.bot.first_number).get(
+            challenge = read_catalog(self.bot.settings.runtime / CATALOG, self.bot.first_number).get(
                 tuple(entry["key"]))
             if challenge is None:
                 failed += 1
@@ -257,7 +257,7 @@ class Pulls:
         self.queue = PullQueue(bot)
 
     def catalog(self):
-        return read_catalog(self.bot.repo / ".runtime" / CATALOG, self.bot.first_number)
+        return read_catalog(self.bot.settings.runtime / CATALOG, self.bot.first_number)
 
     async def open_modal(self, interaction, preset_name=None):
         event = self.bot.publisher.current

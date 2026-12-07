@@ -9,6 +9,7 @@ import discord
 
 from ctf_archive_bot.archive import Challenge, encode
 from ctf_archive_bot.bot import Bot
+from ctf_archive_bot.config import load
 from ctf_archive_bot.discord_sync import Publisher
 from ctf_archive_bot.state import Store
 from ctf_archive_bot.thread_status import ThreadStatusSync
@@ -26,6 +27,7 @@ class ThreadStatusTests(unittest.IsolatedAsyncioTestCase):
         self.entries = {}
         self.identifiers = {}
         self.bot = SimpleNamespace(repo=repo, archive=repo / "archive", store=self.store,
+                                   settings=load(repo, local=True),
                                    fetch_channel=AsyncMock(), first_number=4)
         self.bot.publisher = Publisher(self.bot, self.store, repo, self.bot.archive, "4-example")
         self.sync = self.bot.thread_status = ThreadStatusSync(self.bot)

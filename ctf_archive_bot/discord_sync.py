@@ -35,9 +35,9 @@ def marker(entry):
     return "ctf-archive/" + entry.identifier
 
 
-def card_payload(entry, repo, archive, limit):
+def card_payload(entry, repo, archive, limit, runtime=None):
     event, category, name = entry.key
-    doc = repo.joinpath(".runtime", "challenges", *entry.key, "README.md")
+    doc = (runtime or repo / ".runtime").joinpath("challenges", *entry.key, "README.md")
     raw = doc.read_bytes() if doc.is_file() else b""
     if hashlib.sha256(raw).hexdigest() != entry.prompt_sha256:
         raw = b""
@@ -102,9 +102,10 @@ async def enroll_members(thread, eligible, *, current=lambda: True):
 
 
 class Publisher:
-    def __init__(self, client, store, repo, archive, current):
+    def __init__(self, client, store, repo, archive, current, runtime=None):
         self.client, self.store = client, store
         self.repo, self.archive, self.current = repo, archive, current
+        self.runtime = runtime or repo / ".runtime"
         self.status_lock = asyncio.Lock()
 
     async def parent(self, anchor, event, known):
@@ -196,7 +197,7 @@ class Publisher:
         card = self.store.card(parent.id, ident)
         signature = hashlib.sha256(json.dumps(asdict(entry), sort_keys=True).encode()).hexdigest()
         # A device arriving after a catalog-only import should fill in the prompt.
-        if self.repo.joinpath(".runtime", "challenges", *entry.key, "README.md").is_file():
+        if self.runtime.joinpath("challenges", *entry.key, "README.md").is_file():
             signature += "/local"
         if card and card.signature == signature and card.applied == card.status:
             return "unchanged"
@@ -210,7 +211,7 @@ class Publisher:
         card = self.store.card(parent.id, ident)
         if card.signature != signature:
             embed, files = await asyncio.to_thread(card_payload, entry, self.repo, self.archive,
-                                                  parent.guild.filesize_limit)
+                                                  parent.guild.filesize_limit, self.runtime)
             try:
                 if not has_challenge_folder(self.archive, entry.key):
                     raise ValueError("Challenge folder moved during publication")

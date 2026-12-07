@@ -38,7 +38,7 @@ class Bot(discord.Client):
         self.remote, self.branch, self.publish_catalog = remote, branch, publish
         self.store = Store(settings.db_path)
         self.work = asyncio.Lock()
-        self.publisher = Publisher(self, self.store, repo, archive, current)
+        self.publisher = Publisher(self, self.store, repo, archive, current, settings.runtime)
         self.submissions = Submissions(self)
         self.pulls = Pulls(self)
         self.alarms = Alarms(self)
@@ -153,7 +153,7 @@ class Bot(discord.Client):
     def write_health(self):
         raw = json.dumps(dict(self.watcher.snapshot(), last_thread_scan=self.thread_status.last_scan),
                          ensure_ascii=False).encode()
-        atomic_write(self.repo / ".runtime" / "health.json", raw)
+        atomic_write(self.settings.runtime / "health.json", raw)
 
     async def heartbeat(self):
         while True:
@@ -193,7 +193,7 @@ class Bot(discord.Client):
 
     async def update_challenge(self, interaction: discord.Interaction):
         available = self.available(interaction)
-        catalog = read_catalog(self.repo / ".runtime" / CATALOG, self.first_number)
+        catalog = read_catalog(self.settings.runtime / CATALOG, self.first_number)
         entries = {k: v for k, v in catalog.items() if k[0] in available and has_challenge_folder(self.archive, k)}
         if not entries:
             await interaction.response.send_message("No challenges available. A server manager can run /ctf refresh.",
@@ -292,7 +292,7 @@ class Bot(discord.Client):
 
     async def challenge_autocomplete(self, interaction, current):
         available = self.available(interaction)
-        catalog = read_catalog(self.repo / ".runtime" / CATALOG, self.first_number)
+        catalog = read_catalog(self.settings.runtime / CATALOG, self.first_number)
         names = [f"{key[0]}/{key[1]}/{key[2]}" for key in catalog if key[0] in available]
         return [app_commands.Choice(name=name[:100], value=name)
                 for name in names if current.casefold() in name.casefold()][:25]
@@ -370,7 +370,7 @@ class Bot(discord.Client):
         """Run one reconcile pass in a worker thread and return its summary."""
         async with self.work:
             return await asyncio.to_thread(reconcile, self.repo, self.archive, self.remote, self.branch,
-                                           self.publish_catalog, self.first_number)
+                                           self.publish_catalog, self.first_number, self.settings.runtime)
 
     async def refresh(self, interaction: discord.Interaction):
         if not interaction.user.guild_permissions.manage_guild:

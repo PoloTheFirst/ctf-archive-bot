@@ -44,7 +44,7 @@ class Submissions:
     def catalog(self):
         from .archive import read_catalog
         from .sync import CATALOG
-        return read_catalog(self.bot.repo / ".runtime" / CATALOG, self.bot.first_number)
+        return read_catalog(self.bot.settings.runtime / CATALOG, self.bot.first_number)
 
     def entry(self, text):
         key = tuple(part for part in str(text).split("/") if part)
