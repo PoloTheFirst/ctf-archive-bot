@@ -27,18 +27,20 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .archive import atomic_write, component
 from .alarms import end_alarm
-from .contracts import AlarmConfig, AlarmUpdate, Payload, PullConfig
+from .contracts import AlarmConfig, AlarmUpdate, DownloadConfig, Payload, PullConfig
 from .migrations import SCHEMA_VERSION
 from .pull import PullPlan
 from .version import API_VERSION, VERSION_CODE, __version__
 
 DEFAULT_CODES = {400: "bad_request", 403: "forbidden", 404: "not_found", 405: "method_not_allowed",
-                 409: "conflict", 422: "invalid_request", 500: "internal_error", 503: "unavailable"}
+                 409: "conflict", 422: "invalid_request", 500: "internal_error",
+                 502: "bad_gateway", 503: "unavailable"}
 
 BOT_UNIT = "ctf-archive-bot.service"
 THREAD_CAP = 1000
 TICKET_TTL = 300
-CAPABILITIES = ("alarms", "archives", "ingest", "manifest", "meta", "metadata", "pull", "sync", "tickets")
+CAPABILITIES = ("alarms", "archives", "ingest", "manifest", "meta", "metadata", "package", "pull",
+                "sync", "tickets")
 
 
 class BundleFile(Payload):
@@ -476,7 +478,10 @@ def create_app(bot):
         scheduler = getattr(getattr(bot, "alarms", None), "scheduler", None)
         if scheduler is None:
             raise _fail(503, "alarm_scheduler_unavailable", "the alarm scheduler is not running")
-        job_id = await scheduler.start_crawl(alarm, force=True)
+        try:
+            job_id = await scheduler.start_crawl(alarm, force=True, raise_errors=True)
+        except Exception as error:
+            raise _fail(502, "crawl_failed", str(error)[:300]) from None
         if not job_id:
             raise _fail(409, "no_matches", "no challenge threads match this alarm")
         return {"job_id": job_id}
@@ -492,6 +497,19 @@ def create_app(bot):
     async def list_archives(limit: int = 20):
         limit = max(1, min(limit, 200))
         return {"jobs": [_job_view(job) for job in bot.store.recent_jobs(limit)]}
+
+    @api.post("/archives", status_code=202)
+    async def request_archive(config: DownloadConfig):
+        guild = guild_or_fail()
+        downloads = getattr(bot, "downloads", None)
+        if not callable(getattr(downloads, "enqueue_request", None)):
+            raise _fail(503, "archive_unavailable", "this build cannot build packages")
+        channel = bot.store.channels(guild.id, getattr(bot, "first_number", 0)).get(config.event)
+        if channel is None:
+            raise _fail(409, "channel_unavailable", "this competition has no channel yet")
+        job_id = downloads.enqueue_request(config.event, config.scope, config.include_thread_log,
+                                           guild.id, channel, 0)
+        return {"job_id": job_id}
 
     @api.post("/archives/{job_id}/ticket", status_code=201)
     async def mint_ticket(job_id: str):

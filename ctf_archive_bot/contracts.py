@@ -32,6 +32,14 @@ class PullConfig(Payload):
         return list(dict.fromkeys(value))
 
 
+class DownloadConfig(Payload):
+    """A console package request; the event channel is resolved by the bot."""
+
+    event: str
+    scope: Literal["unfinished", "all"] = "unfinished"
+    include_thread_log: bool = True
+
+
 class AlarmConfig(Payload):
     name: str = Field(min_length=1, max_length=120)
     start_at: int = Field(gt=0)

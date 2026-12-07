@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "fingerprint": "dc091b9cd996537685c5aad5cf246696f729e11666e200ba88dfa648e00cbbad",
+  "fingerprint": "d82f184e064a018b4022e9566faf597097dd92529e3cfbafb3b5050b9aa487d0",
   "files": [
     {
       "version": "current-source",
@@ -29,8 +29,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "CHANGELOG.md",
-      "sha256": "0fe56b906e4abc54ce20e9a445f0caf7712a3cae6570b903802c678d8e8dda96",
-      "bytes": 3456
+      "sha256": "ddaaf774afa1354b498c681963e373f2965cb8b7dff8f905dbadc254fe9280ec",
+      "bytes": 3905
     },
     {
       "version": "current-source",
@@ -39,8 +39,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "README.md",
-      "sha256": "8f2ca7cad898a4f9a62c5ef73cd7242502f83c4896b1cf99dfc3e2dcf372ecef",
-      "bytes": 16211
+      "sha256": "27f8adc3ef6c0d44dd5885167ce0faec7b9e0fccacd18310840b019ebbe95e1d",
+      "bytes": 16313
     },
     {
       "version": "current-source",
@@ -60,8 +60,8 @@
       "note": "Existing document preserved during BCM migration.",
       "path": "docs/ARCHITECTURE.md",
       "originalPath": "docs/ARCHITECTURE.md",
-      "sha256": "87e55abd596b0ffef5df811fdec9debe2f03efb5909c26a56b5f55488d2b97b2",
-      "bytes": 6637
+      "sha256": "b6330a8c6de7b6b48d4141a24ea4bd650b3c57177dae23476ba395ba434424b9",
+      "bytes": 7001
     },
     {
       "version": "current-source",
@@ -82,8 +82,8 @@
       "note": "Existing document preserved during BCM migration.",
       "path": "docs/OPERATIONS.md",
       "originalPath": "docs/OPERATIONS.md",
-      "sha256": "f608fb4c41f5d1d177d15b96113c16f45688aad23ad04abd401a8fc4aae162e4",
-      "bytes": 1265
+      "sha256": "4aebbe3add6b7691d1df5bbd675d0a08bcfd0855ffbd802bbb5040fccd3a9937",
+      "bytes": 1667
     },
     {
       "version": "current-source",
@@ -112,7 +112,7 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/_meta/status.json",
-      "sha256": "dc622de8bfdfe993202f93c3df24a4f1dc8e550f648734f80aa9f1e7475b6a7c",
+      "sha256": "d3e093119418125f0541455ce9e6877c13df3e55705f919705179e0b68a197d6",
       "bytes": 676
     },
     {

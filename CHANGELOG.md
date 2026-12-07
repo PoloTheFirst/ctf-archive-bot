@@ -14,6 +14,7 @@ Version 1.2.0 closes the gap between the public bot and the private workstation 
 - Added `POST /api/v1/sync`, which reconciles the catalog in a worker thread and records a `sync` job.
 - Added `POST /api/v1/archives/{job_id}/ticket` and one-shot `?ticket=` downloads with a 300-second expiry.
 - Added `GET /api/v1/archives/{job_id}/manifest` and persisted `artifact_sha256` and `artifact_bytes` on archive jobs.
+- Added `POST /api/v1/archives`, the console package request, and advertised the `package` capability; the job is queued on the downloader without a Discord interaction.
 - Added package retention at startup and after each package job, governed by `CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS` (default 168).
 
 ### Changed
@@ -27,15 +28,16 @@ Version 1.2.0 closes the gap between the public bot and the private workstation 
 
 - Fixed the alarm end transition, which now returns the stored alarm after stamping its end and completion state.
 - Fixed archive downloads so a console holding no long-lived token can redeem exactly one ticket instead of a bearer header.
+- Fixed `POST /api/v1/alarms/{alarm_id}/run` so a failing crawl answers `502 crawl_failed` instead of the `409 no_matches` message reserved for an alarm that resolves to nothing.
 
 ### Removed
 
-- Removed the unused `DownloadConfig` and `PresetRule` contracts; neither had a route or a caller.
+- Removed the unused `PresetRule` contract; nothing referenced it. `DownloadConfig` is now the request model for `POST /api/v1/archives`.
 
 ### Tests
 
-- `uv run --frozen python -m unittest discover -s tests -v` passed all 111 application tests.
-- Added coverage for the metadata routes, partial alarm updates and cancellation, sync/run/end transitions, digest persistence, the retention sweeper, ticket single-use and expiry, the manifest route, pull mode and thread handling, and an unauthenticated `/health` no-id and no-path check.
+- `uv run --frozen python -m unittest discover -s tests -v` passed all 114 application tests.
+- Added coverage for the metadata routes, partial alarm updates and cancellation, sync/run/end transitions, a failing crawl, the package request through the downloader, digest persistence, the retention sweeper, ticket single-use and expiry, the manifest route, pull mode and thread handling, and an unauthenticated `/health` no-id and no-path check.
 
 ### Verified
 

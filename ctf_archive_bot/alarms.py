@@ -308,7 +308,7 @@ class AlarmScheduler:
         if offset == 0:
             await self.start_crawl(alarm)
 
-    async def start_crawl(self, alarm, force=False):
+    async def start_crawl(self, alarm, force=False, raise_errors=False):
         if not (force or int(alarm.auto_crawl or 0)) or not self.bot.settings.feature("pull"):
             return None
         try:
@@ -322,6 +322,8 @@ class AlarmScheduler:
             if plan.entries:
                 return await self.bot.pulls.queue.enqueue(plan, actor=0, kind="crawl")
         except Exception:
+            if raise_errors:
+                raise
             log.exception("Auto-crawl at T-0 failed for %s", alarm.event_slug)
         return None
 

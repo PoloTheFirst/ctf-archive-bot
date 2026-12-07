@@ -110,6 +110,7 @@ When `CTF_ARCHIVE_BOT_API_TOKEN` is set and the `api` feature is enabled, the bo
 | `POST /api/v1/alarms/{alarm_id}/run` | Crawl the alarm's matches now |
 | `POST /api/v1/alarms/{alarm_id}/end` | End the event now and mark the alarm complete |
 | `GET /api/v1/archives` | Recent archive jobs with their artifact digest and byte count |
+| `POST /api/v1/archives` | Queue an archive job for an event channel without a Discord interaction |
 | `POST /api/v1/archives/{job_id}/ticket` | Mint a one-shot download ticket |
 | `GET /api/v1/archives/{job_id}/manifest` | Read the manifest inside a finished package |
 | `GET /api/v1/archives/{job_id}/download` | Download a finished package with a bearer header or a ticket |
