@@ -7,6 +7,7 @@ from collections import Counter
 import discord
 from discord import app_commands
 
+from .alarms import Alarms, alarm_embed
 from .archive import atomic_write, competition_order, has_challenge_folder, read_catalog
 from .discord_sync import CHANNEL_TYPES, Publisher, clip, enroll_members, marked_status
 from .picker import Picker
@@ -39,6 +40,7 @@ class Bot(discord.Client):
         self.publisher = Publisher(self, self.store, repo, archive, current)
         self.submissions = Submissions(self)
         self.pulls = Pulls(self)
+        self.alarms = Alarms(self)
         self.tree = app_commands.CommandTree(self)
         self.tree.on_error = self.report_error
         self.online = False
@@ -55,8 +57,8 @@ class Bot(discord.Client):
         await self.tree.sync(guild=anchor.guild)
         self.background = [asyncio.create_task(self.watcher.run()), asyncio.create_task(self.heartbeat()),
                            asyncio.create_task(self.thread_status.run(anchor.guild.id)),
-                           self.pulls.queue.start()]
-
+                           self.pulls.queue.start(),
+                           asyncio.create_task(self.alarms.scheduler.run())]
     def register(self, guild):
         group = app_commands.Group(name="ctf", description="Competition challenge archive")
         group.command(name="refresh", description="Compare the archive with the catalog and publish challenges")(self.refresh)
@@ -87,6 +89,11 @@ class Bot(discord.Client):
         queue = app_commands.Group(name="queue", description="Background archive jobs")
         queue.command(name="status", description="Show queued and recent jobs")(self.queue_status)
         group.add_command(queue)
+        alarms = app_commands.Group(name="alarm", description="Event start-time reminders")
+        alarms.command(name="set", description="Schedule reminders for an event")(self.set_alarm)
+        alarms.command(name="list", description="List active event alarms")(self.list_alarms)
+        alarms.command(name="cancel", description="Cancel an event alarm")(self.cancel_alarm)
+        group.add_command(alarms)
         self.tree.add_command(group, guild=guild)
 
     async def publish_commands(self):
@@ -215,6 +222,35 @@ class Bot(discord.Client):
             lines.append(f"· {job.id} · {job.kind} · {job.state} · {job.progress}/{job.total} · {stamp}"
                          + (f" · {job.error}" if job.error else ""))
         await interaction.response.send_message("\n".join(lines)[:1900], ephemeral=True)
+
+    async def set_alarm(self, interaction, event: str = ""):
+        if not self.manager(interaction):
+            await interaction.response.send_message("You need Manage Server or Manage Threads.", ephemeral=True)
+            return
+        await self.alarms.open_modal(interaction, event)
+
+    async def list_alarms(self, interaction):
+        if not self.manager(interaction):
+            await interaction.response.send_message("You need Manage Server or Manage Threads.", ephemeral=True)
+            return
+        rows = self.alarms.list(interaction.guild_id)
+        if not rows:
+            await interaction.response.send_message("No active alarms.", ephemeral=True)
+            return
+        lines = [f"{row.id} · {row.event_name} · {alarm_embed(row).description.splitlines()[0]}" for row in rows]
+        await interaction.response.send_message("\n".join(lines)[:1900], ephemeral=True)
+
+    async def cancel_alarm(self, interaction, alarm_id: str):
+        if not self.manager(interaction):
+            await interaction.response.send_message("You need Manage Server or Manage Threads.", ephemeral=True)
+            return
+        try:
+            changed = self.alarms.cancel(interaction.guild_id, alarm_id.strip(), interaction.user.id)
+        except ValueError as error:
+            await interaction.response.send_message(str(error), ephemeral=True)
+            return
+        await interaction.response.send_message(
+            f"Alarm {alarm_id} cancelled." if changed else "Alarm was not active.", ephemeral=True)
 
     # --- submissions ---------------------------------------------------
     def manager(self, interaction):
