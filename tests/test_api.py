@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from ctf_archive_bot.api import TicketBook, create_app
 from ctf_archive_bot.migrations import SCHEMA_VERSION
 from ctf_archive_bot.state import Store
+from ctf_archive_bot.version import API_VERSION, VERSION_CODE, __version__
 
 SCHEMA = "ctf-archive-bot/challenge-bundle@1"
 
@@ -101,7 +102,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual((body["status"], body["online"], body["schema"]),
                          ("ok", True, SCHEMA_VERSION))
         self.assertEqual((body["api_version"], body["bot_version"], body["version_code"]),
-                         (2, "1.2.0", 1020000))
+                         (API_VERSION, __version__, VERSION_CODE))
         self.assertEqual(body["threads"], {"active": 0, "cap": 1000, "headroom": 1000})
         snapshot = body["snapshot"]
         self.assertEqual(set(snapshot), {"online", "updated", "watcher", "pending", "last_scan",
@@ -350,7 +351,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertEqual((body["api_version"], body["bot_version"], body["version_code"]),
-                         (2, "1.2.0", 1020000))
+                         (API_VERSION, __version__, VERSION_CODE))
         self.assertEqual(body["schema"], SCHEMA_VERSION)
         self.assertEqual(body["capabilities"], ["alarms", "archives", "ingest", "manifest",
                                                  "meta", "metadata", "package", "pull", "sync",

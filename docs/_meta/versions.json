@@ -200,7 +200,27 @@
       },
       "authorable": true,
       "evidence": "Working tree on fix/v1.2.1-runtime after the 2026-12-08 runtime incident."
+    },
+    {
+      "id": "1.2.2",
+      "versionName": "1.2.2",
+      "versionCode": 1020200,
+      "root": "docs/history/bot/v1.2.2",
+      "documentKey": "bot-1.2.2-code1020200",
+      "documentTrack": "bot",
+      "documentCategories": {
+        "development": "development",
+        "authentication": "authentication",
+        "documentation": "documentation",
+        "policies": "policies",
+        "qa": "qa",
+        "bugfix": "bugfix",
+        "release": "release",
+        "publication": "publication"
+      },
+      "authorable": true,
+      "evidence": "Working tree on fix/v1.2.2-version after the deployed 1.2.1 answered /health with the 1.2.0 identity."
     }
   ],
-  "current": "1.2.1"
+  "current": "1.2.2"
 }

@@ -1,42 +1,42 @@
-## v1.2.1 (2026-12-08)
+## v1.2.2 (2026-12-08)
 
-# A runtime directory the bot cannot silently lose
+# A release identity that cannot drift from its gate
 
-Version 1.2.1 makes the bot's state location explicit and refuses to start when that state is missing. A checkout that is not the deployment can no longer boot on an empty database and rewrite Discord card state by accident.
+Version 1.2.2 corrects the shipped identity and closes the check that missed it. The deployed 1.2.1 answered `/health` with `bot_version` 1.2.0 and `version_code` 1020000 because `ctf_archive_bot/version.py` still held the 1.2.0 constants while `version.txt`, `pyproject.toml` and the installed package said 1.2.1, and `tools/version_code.py --check` never read the module it called the single source of truth.
 
 ### Added
 
-- Added `CTF_ARCHIVE_BOT_RUNTIME` so a checkout can point at the directory that holds `archive.sqlite3` instead of creating state beside itself.
-- Added `CTF_ARCHIVE_BOT_ALLOW_FRESH_STATE=1` as the deliberate opt-in that creates an empty runtime directory for a genuinely new deployment.
-- Added the Runtime state section to `docs/OPERATIONS.md` with the variable, the guard, the opt-in and the recovery recipe.
+- Added `tests/test_version.py`, which fails when `ctf_archive_bot/version.py`, `version.txt` or `pyproject.toml` is bumped alone and checks that `API_VERSION` is a positive integer.
+- Added the shipped module to the release gate: `tools/version_code.py` now parses `__version__` and `VERSION_CODE` out of `ctf_archive_bot/version.py` with `ast` and reports each disagreement with the configured version.
 
 ### Changed
 
-- Changed the runtime directory to one resolved value in `ctf_archive_bot/config.py`; the bot, the watcher, the publisher, catalog refresh, sync, pulls, submissions and thread status all read `settings.runtime`.
-- Changed `reconcile` to resolve the same value through `config.load` when no runtime is passed, so `ctf-archive-bot catalog` honours the override without a second settings path.
+- Changed the release identity to 1.2.2 (code 1020200) in `ctf_archive_bot/version.py`, `version.txt`, `pyproject.toml` and `docs/_meta/versions.json`.
+- Changed the `/health` and `/api/v1/meta` assertions in `tests/test_api.py` to compare against the version module instead of repeating the identity as a literal.
 
 ### Fixed
 
-- Fixed startup on a checkout without state: `config.ensure_database` now prints the resolved database path, the override variable and the opt-in, then exits with status 2 before any Discord client is constructed and without creating the directory.
-- Fixed the legacy `bot.sqlite3` copy so it still runs only when the target database is absent and the legacy file exists; existing state is never moved, deleted or copied between checkouts.
+- Fixed `/health` and `/api/v1/meta` reporting `bot_version` 1.2.0 and `version_code` 1020000 on a 1.2.1 install; both payloads already read `ctf_archive_bot/version.py`, which now carries the correct values.
+- Fixed `tools/version_code.py --check` passing while the module it names as the single source of truth was stale.
 
 ### Removed
 
-- Removed nothing else: the runtime layout, the database filename, every route and the schema version are unchanged.
+- Removed the copied identity literal from the two API tests; nothing else was removed.
 
 ### Tests
 
-- 127 application tests pass, including 9 new `RuntimeStateTests` covering the honoured override, the absolute-path requirement, the default location, refusal without state, acceptance with state, the opt-in, the guard firing before any Discord client, and reconcile writing under the resolved directory.
+- 131 application tests pass (127 before), including four release-identity tests that couple the module to `version.txt`, `pyproject.toml`, the version-code formula and `API_VERSION`.
 
 ### Verified
 
-- `uv run --frozen python -m unittest discover -s tests -q` passes with 127 tests.
-- `python3 tools/version_code.py --check` and `python3 tools/docs/manage.py check` exit 0.
-- A manual `ctf-archive-bot --repo <fresh checkout> run` printed the refusal and exited 2 without touching Discord.
+- `uv run --frozen python -m unittest discover -s tests -q` passes with 131 tests.
+- `python3 tools/version_code.py --check` prints `1.2.2 1020200` and exits 0.
+- `python3 tools/docs/manage.py check` exits 0 after `python3 tools/docs/manage.py refresh`.
+- Leaving `ctf_archive_bot/version.py` at 1.2.0 makes the gate exit 1 with the expected version in the message; the file was then restored and the gate run again.
 
 ### Known limitations
 
-- State is never copied or migrated automatically; pointing `CTF_ARCHIVE_BOT_RUNTIME` at the real runtime directory stays an operator decision.
-- The guard proves the database file exists, not that it belongs to the intended deployment.
+- The gate reads literal assignments; a computed or conditionally assigned `__version__` is reported as a parse error instead of being evaluated.
+- The version registry entry and the module are still separate inputs; the gate compares them rather than deriving one from the other.
 
-**Version code/name: 1020100 / 1.2.1.**
+**Version code/name: 1020200 / 1.2.2.**
