@@ -2,6 +2,7 @@
 import os
 import shutil
 import sqlite3
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,10 +49,12 @@ class Settings:
     thread_log_limit: int
     features: frozenset
     package_ttl_hours: int = 168
+    runtime_override: Path | None = None
+    allow_fresh_state: bool = False
 
     @property
     def runtime(self):
-        return self.repo / ".runtime"
+        return self.runtime_override or (self.repo / ".runtime")
 
     @property
     def db_path(self):
@@ -89,6 +92,13 @@ def load(repo, local=False):
     unknown = selected - set(FEATURES)
     if unknown:
         raise ConfigError(f"CTF_ARCHIVE_BOT_FEATURES has unknown names: {', '.join(sorted(unknown))}")
+    runtime = _value(raw, "CTF_ARCHIVE_BOT_RUNTIME")
+    runtime_override = None
+    if runtime is not None:
+        candidate = Path(runtime).expanduser()
+        if not candidate.is_absolute():
+            raise ConfigError("CTF_ARCHIVE_BOT_RUNTIME must be an absolute path")
+        runtime_override = candidate.resolve()
     return Settings(
         repo=repo,
         archive=Path(_value(raw, "CTF_ARCHIVE", "~/Documents/challenge_archive")).expanduser().resolve(),
@@ -106,6 +116,8 @@ def load(repo, local=False):
         thread_log_limit=_integer(raw, "CTF_ARCHIVE_BOT_THREAD_LOG_LIMIT", 5000, minimum=1),
         features=selected,
         package_ttl_hours=_integer(raw, "CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS", 168, minimum=1),
+        runtime_override=runtime_override,
+        allow_fresh_state=_value(raw, "CTF_ARCHIVE_BOT_ALLOW_FRESH_STATE", "0").lower() in TRUTHY,
     )
 
 
@@ -119,20 +131,30 @@ def require_bot(settings):
 
 
 def ensure_database(settings):
-    """Copy the v1.0.x runtime database once, so the rename does not lose card state."""
-    settings.runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    """Copy the v1.0.x database once, then refuse to boot where no state exists."""
     legacy, target = settings.runtime / "bot.sqlite3", settings.db_path
-    if target.exists() or not legacy.exists():
-        return target
-    source = sqlite3.connect(legacy)
-    try:
-        destination = sqlite3.connect(target)
+    if not target.exists() and not legacy.exists() and not settings.allow_fresh_state:
+        print(
+            f"Refusing to start: {target} does not exist.\n"
+            f"The runtime directory is {settings.runtime}.\n"
+            "Starting here would create an empty database and rewrite Discord card state; "
+            "no state is copied or moved between checkouts.\n"
+            "Set CTF_ARCHIVE_BOT_RUNTIME to the absolute path of the directory that holds archive.sqlite3.\n"
+            "For a genuinely new deployment, set CTF_ARCHIVE_BOT_ALLOW_FRESH_STATE=1 to create fresh state.",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+    settings.runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not target.exists() and legacy.exists():
+        source = sqlite3.connect(legacy)
         try:
-            source.backup(destination)
+            destination = sqlite3.connect(target)
+            try:
+                source.backup(destination)
+            finally:
+                destination.close()
         finally:
-            destination.close()
-    finally:
-        source.close()
-    target.chmod(0o600)
-    shutil.copystat(legacy, target, follow_symlinks=False)
+            source.close()
+        target.chmod(0o600)
+        shutil.copystat(legacy, target, follow_symlinks=False)
     return target

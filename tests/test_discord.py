@@ -194,7 +194,8 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         catalog = self.root / ".runtime/catalog.json"
         catalog.parent.mkdir(exist_ok=True)
         catalog.write_bytes(encode(entries))
-        bot = MagicMock(repo=self.root, archive=self.p.archive, first_number=4)
+        bot = MagicMock(repo=self.root, archive=self.p.archive, first_number=4,
+                        settings=load_settings(self.root, local=True))
         bot.available.return_value = {old.key[0]: self.parent, self.entry.key[0]: self.parent}
         interaction = MagicMock()
         interaction.response.send_message = AsyncMock()

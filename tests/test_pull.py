@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 
 from ctf_archive_bot.archive import Challenge, encode
+from ctf_archive_bot.config import load
 from ctf_archive_bot.pull import PullPlan, PullQueue, Pulls, eta_seconds
 from ctf_archive_bot.state import Store
 
@@ -38,7 +39,8 @@ class PullTests(unittest.IsolatedAsyncioTestCase):
         self.guild.get_channel.return_value = self.channel
         self.guild.active_threads = AsyncMock(return_value=[])
         self.bot = SimpleNamespace(repo=self.repo, archive=self.archive, first_number=4,
-                                   store=self.store, publisher=SimpleNamespace(current="4-example"),
+                                   settings=load(self.repo, local=True), store=self.store,
+                                   publisher=SimpleNamespace(current="4-example"),
                                    get_guild=lambda gid: self.guild,
                                    get_channel=lambda ident: self.channel,
                                    get_user=lambda ident: None,
