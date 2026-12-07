@@ -13,6 +13,7 @@ import unittest
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+import discord
 from unittest.mock import AsyncMock, MagicMock
 
 from fastapi.testclient import TestClient
@@ -65,7 +66,7 @@ class ApiTests(unittest.TestCase):
                                      audience=AsyncMock(return_value=[SimpleNamespace(id=5)]))
         self.pulls = SimpleNamespace(queue=self.queue, resolve=MagicMock(return_value=list(self.entries)))
         self.settings = SimpleNamespace(api_token="secret", runtime=self.root,
-                                        archive=self.root / "archive")
+                                        archive=self.root / "archive", broadcast_channels=())
         self.bot = SimpleNamespace(settings=self.settings, store=self.store, guilds=[self.guild],
                                    pulls=self.pulls, publisher=SimpleNamespace(current="4-example"),
                                    online=True)
@@ -353,7 +354,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual((body["api_version"], body["bot_version"], body["version_code"]),
                          (API_VERSION, __version__, VERSION_CODE))
         self.assertEqual(body["schema"], SCHEMA_VERSION)
-        self.assertEqual(body["capabilities"], ["alarms", "archives", "ingest", "manifest",
+        self.assertEqual(body["capabilities"], ["alarms", "archives", "ingest", "manifest", "messages",
                                                  "meta", "metadata", "package", "pull", "sync",
                                                  "tickets"])
         unauthorized = self.client.get("/api/v1/meta")
@@ -652,6 +653,135 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.json()["error"], "invalid_bundle")
 
 
+class BroadcastTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        database = self.root / "state.sqlite3"
+        self.store = Store(str(database))
+        self.store.db.close()
+        self.store.db = sqlite3.connect(str(database), timeout=30, check_same_thread=False)
+        self.addCleanup(self.store.db.close)
+        self.auth = {"Authorization": "Bearer secret"}
+
+    def build(self, allowed, channel=None):
+        settings = SimpleNamespace(api_token="secret", runtime=self.root, archive=self.root / "archive",
+                                   broadcast_channels=tuple(allowed))
+        bot = SimpleNamespace(settings=settings, store=self.store, guilds=[MagicMock(id=1)], online=True,
+                              get_channel=MagicMock(return_value=channel))
+        client = TestClient(create_app(bot))
+        self.addCleanup(client.close)
+        return client
+
+    def channel(self, name="announcements", message_id=987, error=None):
+        channel = MagicMock()
+        channel.name = name
+        channel.send = AsyncMock(return_value=SimpleNamespace(id=message_id), side_effect=error)
+        return channel
+
+    def test_broadcast_is_disabled_without_an_allow_list(self):
+        client = self.build([])
+        response = client.post("/api/v1/messages", json={"channel": 7, "content": "hello"},
+                               headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "broadcast_disabled")
+
+    def test_broadcast_refuses_a_channel_off_the_list(self):
+        client = self.build([7], self.channel())
+        response = client.post("/api/v1/messages", json={"channel": 8, "content": "hello"},
+                               headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "channel_not_allowed")
+
+    def test_broadcast_requires_the_control_token(self):
+        client = self.build([7], self.channel())
+        response = client.post("/api/v1/messages", json={"channel": 7, "content": "hello"})
+        self.assertEqual(response.status_code, 401)
+
+    def test_broadcast_dry_run_previews_without_sending(self):
+        channel = self.channel()
+        client = self.build([7], channel)
+        response = client.post("/api/v1/messages",
+                               json={"channel": 7, "content": "doors open in ten minutes", "dry_run": True},
+                               headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["dry_run"])
+        self.assertEqual(body["channel_name"], "announcements")
+        self.assertEqual(body["characters"], len("doors open in ten minutes"))
+        self.assertEqual(body["mentions"], "none")
+        self.assertNotIn("message_id", body)
+        channel.send.assert_not_awaited()
+
+    def test_broadcast_sends_with_mentions_disabled_and_audits(self):
+        channel = self.channel()
+        client = self.build([7], channel)
+        before = int(time.time())
+        response = client.post("/api/v1/messages", json={"channel": 7, "content": "scores are up"},
+                               headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["message_id"], 987)
+        self.assertGreaterEqual(body["sent_at"], before)
+        channel.send.assert_awaited_once()
+        kwargs = channel.send.await_args.kwargs
+        self.assertEqual(kwargs["content"], "scores are up")
+        self.assertFalse(kwargs["allowed_mentions"].everyone)
+        self.assertFalse(kwargs["allowed_mentions"].roles)
+        self.assertFalse(kwargs["allowed_mentions"].users)
+        rows = self.store.audit_trail("channel:7")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][2], "message.send")
+
+    def test_broadcast_refuses_a_mass_mention(self):
+        channel = self.channel()
+        client = self.build([7], channel)
+        for text in ("@everyone doors open", "hey @here"):
+            response = client.post("/api/v1/messages", json={"channel": 7, "content": text},
+                                   headers=self.auth)
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json()["error"], "mass_mention_refused")
+        channel.send.assert_not_awaited()
+
+    def test_broadcast_stops_at_ten_messages_a_minute(self):
+        channel = self.channel()
+        client = self.build([7], channel)
+        for _ in range(10):
+            response = client.post("/api/v1/messages", json={"channel": 7, "content": "ping"},
+                                   headers=self.auth)
+            self.assertEqual(response.status_code, 200)
+        response = client.post("/api/v1/messages", json={"channel": 7, "content": "ping"},
+                               headers=self.auth)
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.json()["error"], "rate_limited")
+        self.assertEqual(channel.send.await_count, 10)
+
+    def test_broadcast_reports_a_discord_refusal(self):
+        channel = self.channel(error=discord.HTTPException(MagicMock(status=500), "boom"))
+        client = self.build([7], channel)
+        response = client.post("/api/v1/messages", json={"channel": 7, "content": "hello"},
+                               headers=self.auth)
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json()["error"], "send_failed")
+
+    def test_broadcast_rejects_an_empty_body(self):
+        channel = self.channel()
+        client = self.build([7], channel)
+        response = client.post("/api/v1/messages", json={"channel": 7, "content": "   "},
+                               headers=self.auth)
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"], "invalid_request")
+
+    def test_meta_reports_the_allow_list_to_an_authenticated_caller(self):
+        client = self.build([7, 9], self.channel())
+        response = client.get("/api/v1/meta", headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["broadcast"], {"channels": [7, 9]})
+        self.assertIn("messages", response.json()["capabilities"])
+        self.assertEqual(client.get("/api/v1/meta").status_code, 401)
+
+
 class RouteTests(unittest.TestCase):
     def test_routes_are_exactly_the_contract(self):
         app = create_app(SimpleNamespace(settings=SimpleNamespace(api_token="secret")))
@@ -669,6 +799,7 @@ class RouteTests(unittest.TestCase):
             ("POST", "/api/v1/archives/{job_id}/ticket"),
             ("GET", "/api/v1/archives/{job_id}/manifest"),
             ("GET", "/api/v1/archives/{job_id}/download"),
+            ("POST", "/api/v1/messages"),
             ("POST", "/api/v1/sync"),
             ("POST", "/api/v1/ingest/challenges"),
         })

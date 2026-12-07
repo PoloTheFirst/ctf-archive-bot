@@ -41,6 +41,21 @@ class DownloadConfig(Payload):
     include_thread_log: bool = True
 
 
+class MessageConfig(Payload):
+    """A console broadcast to one allow-listed channel."""
+
+    channel: int
+    content: str = Field(min_length=1, max_length=2000)
+    dry_run: bool = False
+
+    @field_validator("channel")
+    @classmethod
+    def _channel_id(cls, value):
+        if value <= 0:
+            raise ValueError("channel must be a positive channel id")
+        return value
+
+
 class AlarmConfig(Payload):
     name: str = Field(min_length=1, max_length=120)
     start_at: int = Field(gt=0)
