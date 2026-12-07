@@ -2,6 +2,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from .archive import EVENT, challenge_id, competition_number, replaced_paths
+from .migrations import bootstrap, migrate
 
 STATES = {"unfinished": ("Unfinished", ""), "solved": ("Solved live", "✅"),
           "upsolved": ("Upsolved", "☑️")}
@@ -16,31 +17,89 @@ class Card:
     applied: str
 
 
+@dataclass
+class Submission:
+    id: int
+    parent: int
+    challenge: str
+    author_id: int
+    flag_hash: str
+    note: str
+    state: str
+    created_at: int
+
+
+@dataclass
+class Writeup:
+    id: int
+    parent: int
+    challenge: str
+    author_id: int
+    body: str
+    visibility: str
+    link: str | None
+    state: str
+    folder: str | None
+    created_at: int
+
+
+@dataclass
+class Preset:
+    id: int
+    guild: int
+    event: str
+    name: str
+    config: str
+    created_by: int
+    created_at: int
+
+
+@dataclass
+class Alarm:
+    id: str
+    guild: int
+    channel: int
+    event_slug: str
+    event_name: str
+    start_at: int
+    end_at: int | None
+    ctftime_id: str | None
+    offsets: str
+    mention: str | None
+    sync_event: int
+    auto_crawl: int
+    state: str
+    fired: str
+    created_by: int
+    created_at: int
+
+
+@dataclass
+class Job:
+    id: str
+    kind: str
+    guild: int | None
+    channel: int | None
+    requested_by: int | None
+    config: str
+    state: str
+    progress: int
+    total: int
+    error: str | None
+    artifact: str | None
+    created_at: int
+    started_at: int | None
+    finished_at: int | None
+
+
 class Store:
     def __init__(self, path):
-        self.db = sqlite3.connect(path)
-        self.db.executescript("""
-            CREATE TABLE IF NOT EXISTS channels (
-                guild INTEGER, event TEXT, channel INTEGER NOT NULL,
-                PRIMARY KEY(guild, event), UNIQUE(guild, channel)
-            );
-            CREATE TABLE IF NOT EXISTS cards (
-                parent INTEGER, key TEXT, message INTEGER, signature TEXT DEFAULT '',
-                status TEXT DEFAULT 'unfinished', applied TEXT DEFAULT '',
-                PRIMARY KEY(parent, key)
-            );
-            CREATE TABLE IF NOT EXISTS retired_threads (
-                parent INTEGER, message INTEGER, PRIMARY KEY(parent, message)
-            );
-        """)
-
-        # Seed only the threads published before the watcher was installed.
-        with self.db:
-            if not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='watch_delivery'").fetchone():
-                self.db.execute("CREATE TABLE watch_delivery(parent INTEGER, key TEXT, stamp TEXT, "
-                                "PRIMARY KEY(parent,key))")
-                self.db.execute("INSERT INTO watch_delivery SELECT parent,key,'baseline' FROM cards "
-                                "WHERE signature<>'' AND message IS NOT NULL")
+        self.db = sqlite3.connect(path, timeout=30)
+        self.db.execute("PRAGMA foreign_keys=ON")
+        if str(path) != ":memory:":
+            self.db.execute("PRAGMA journal_mode=WAL")
+        bootstrap(self.db)
+        self.schema = migrate(self.db)
 
     def delivered(self, parent):
         return dict(self.db.execute("SELECT key,stamp FROM watch_delivery WHERE parent=?", (parent,)))
@@ -97,3 +156,158 @@ class Store:
         with self.db:
             self.db.execute(f"UPDATE cards SET {updates} WHERE parent=? AND key=?",
                             (*fields.values(), parent, key))
+
+    # --- audit ---------------------------------------------------------
+    def audit(self, actor, action, subject, detail=""):
+        with self.db:
+            self.db.execute("INSERT INTO audit(at,actor_id,action,subject,detail) VALUES(?,?,?,?,?)",
+                            (int(time.time()), actor, action, subject, detail[:2000]))
+
+    def audit_trail(self, subject, limit=20):
+        return self.db.execute("SELECT at,actor_id,action,detail FROM audit WHERE subject=? "
+                               "ORDER BY id DESC LIMIT ?", (subject, limit)).fetchall()
+
+    # --- submissions ---------------------------------------------------
+    def active_submission(self, parent, challenge):
+        row = self.db.execute("SELECT id,parent,challenge,author_id,flag_hash,note,state,created_at "
+                              "FROM submissions WHERE parent=? AND challenge=? AND reverted_at IS NULL",
+                              (parent, challenge)).fetchone()
+        return Submission(*row) if row else None
+
+    def add_submission(self, parent, challenge, author, flag_hash, cipher, nonce, note=""):
+        with self.db:
+            cur = self.db.execute(
+                "INSERT INTO submissions(parent,challenge,author_id,flag_hash,flag_cipher,flag_nonce,note,"
+                "state,created_at) VALUES(?,?,?,?,?,?,?,'confirmed',?)",
+                (parent, challenge, author, flag_hash, cipher, nonce, note[:1000], int(time.time())))
+        return cur.lastrowid
+
+    def revert_submission(self, parent, challenge, actor, reason):
+        with self.db:
+            cur = self.db.execute("UPDATE submissions SET reverted_at=?,reverted_by=?,revert_reason=? "
+                                  "WHERE parent=? AND challenge=? AND reverted_at IS NULL",
+                                  (int(time.time()), actor, reason[:500], parent, challenge))
+        return cur.rowcount
+
+    def flag_material(self, submission_id):
+        row = self.db.execute("SELECT flag_cipher,flag_nonce,flag_hash FROM submissions WHERE id=?",
+                              (submission_id,)).fetchone()
+        return row or (None, None, None)
+
+    def solved_challenges(self, parent):
+        return {row[0] for row in self.db.execute(
+            "SELECT challenge FROM submissions WHERE parent=? AND reverted_at IS NULL", (parent,))}
+
+    # --- write-ups -----------------------------------------------------
+    def add_writeup(self, parent, challenge, author, body, visibility, link):
+        with self.db:
+            cur = self.db.execute("INSERT INTO writeups(parent,challenge,author_id,body,visibility,link,"
+                                  "state,created_at) VALUES(?,?,?,?,?,?,'posted',?)",
+                                  (parent, challenge, author, body, visibility, link, int(time.time())))
+        return cur.lastrowid
+
+    def add_writeup_file(self, writeup, name, size, sha256, stored):
+        with self.db:
+            self.db.execute("INSERT INTO writeup_files(writeup,name,bytes,sha256,stored) VALUES(?,?,?,?,?)",
+                            (writeup, name, size, sha256, stored))
+
+    def writeup(self, writeup_id):
+        row = self.db.execute("SELECT id,parent,challenge,author_id,body,visibility,link,state,folder,"
+                              "created_at FROM writeups WHERE id=?", (writeup_id,)).fetchone()
+        return Writeup(*row) if row else None
+
+    def writeup_files(self, writeup_id):
+        return self.db.execute("SELECT name,bytes,sha256,stored FROM writeup_files WHERE writeup=? "
+                               "ORDER BY name", (writeup_id,)).fetchall()
+
+    def settle_writeup(self, writeup_id, state, folder=None, actor=None):
+        with self.db:
+            self.db.execute("UPDATE writeups SET state=?,folder=?,accepted_at=?,accepted_by=? WHERE id=?",
+                            (state, folder, int(time.time()), actor, writeup_id))
+
+    # --- presets -------------------------------------------------------
+    def presets(self, guild, event):
+        rows = self.db.execute("SELECT id,guild,event,name,config,created_by,created_at FROM pull_presets "
+                               "WHERE guild=? AND event=? ORDER BY name", (guild, event))
+        return {row[3]: Preset(*row) for row in rows}
+
+    def save_preset(self, guild, event, name, config, actor):
+        with self.db:
+            self.db.execute("INSERT INTO pull_presets(guild,event,name,config,created_by,created_at) "
+                            "VALUES(?,?,?,?,?,?) ON CONFLICT(guild,event,name) DO UPDATE SET "
+                            "config=excluded.config,created_by=excluded.created_by,created_at=excluded.created_at",
+                            (guild, event, name, config, actor, int(time.time())))
+
+    def delete_preset(self, guild, event, name):
+        with self.db:
+            return self.db.execute("DELETE FROM pull_presets WHERE guild=? AND event=? AND name=?",
+                                   (guild, event, name)).rowcount
+
+    # --- alarms --------------------------------------------------------
+    def add_alarm(self, alarm_id, guild, channel, slug, name, start_at, end_at, ctftime_id,
+                  offsets, mention, sync_event, auto_crawl, actor):
+        with self.db:
+            self.db.execute(
+                "INSERT INTO event_alarms(id,guild,channel,event_slug,event_name,start_at,end_at,ctftime_id,"
+                "offsets,mention,sync_event,auto_crawl,state,fired,created_by,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'active','[]',?,?)",
+                (alarm_id, guild, channel, slug, name, start_at, end_at, ctftime_id, offsets,
+                 mention, int(sync_event), int(auto_crawl), actor, int(time.time())))
+
+    def alarm(self, alarm_id):
+        row = self.db.execute("SELECT id,guild,channel,event_slug,event_name,start_at,end_at,ctftime_id,"
+                              "offsets,mention,sync_event,auto_crawl,state,fired,created_by,created_at "
+                              "FROM event_alarms WHERE id=?", (alarm_id,)).fetchone()
+        return Alarm(*row) if row else None
+
+    def alarms(self, guild=None, states=("active",)):
+        marks = ",".join("?" * len(states))
+        sql = ("SELECT id,guild,channel,event_slug,event_name,start_at,end_at,ctftime_id,offsets,mention,"
+               "sync_event,auto_crawl,state,fired,created_by,created_at FROM event_alarms "
+               f"WHERE state IN ({marks})")
+        args = list(states)
+        if guild is not None:
+            sql += " AND guild=?"
+            args.append(guild)
+        return [Alarm(*row) for row in self.db.execute(sql + " ORDER BY start_at", args)]
+
+    def set_alarm(self, alarm_id, **fields):
+        allowed = {"fired", "state", "end_at", "sync_event", "auto_crawl"}
+        if fields.keys() - allowed:
+            raise ValueError("Unknown alarm field")
+        updates = ", ".join(f"{name}=?" for name in fields)
+        with self.db:
+            self.db.execute(f"UPDATE event_alarms SET {updates} WHERE id=?",
+                            (*fields.values(), alarm_id))
+
+    def cancel_alarm(self, alarm_id, actor):
+        with self.db:
+            return self.db.execute("UPDATE event_alarms SET state='cancelled',cancelled_at=? "
+                                   "WHERE id=? AND state='active'", (int(time.time()), alarm_id)).rowcount
+
+    # --- jobs ----------------------------------------------------------
+    def create_job(self, job_id, kind, guild, channel, requested_by, config):
+        with self.db:
+            self.db.execute("INSERT INTO archive_jobs(id,kind,guild,channel,requested_by,config,state,"
+                            "created_at) VALUES(?,?,?,?,?,?,'queued',?)",
+                            (job_id, kind, guild, channel, requested_by, config, int(time.time())))
+
+    def job(self, job_id):
+        row = self.db.execute("SELECT id,kind,guild,channel,requested_by,config,state,progress,total,error,"
+                              "artifact,created_at,started_at,finished_at FROM archive_jobs WHERE id=?",
+                              (job_id,)).fetchone()
+        return Job(*row) if row else None
+
+    def update_job(self, job_id, **fields):
+        allowed = {"state", "progress", "total", "error", "artifact", "started_at", "finished_at"}
+        if fields.keys() - allowed:
+            raise ValueError("Unknown job field")
+        updates = ", ".join(f"{name}=?" for name in fields)
+        with self.db:
+            self.db.execute(f"UPDATE archive_jobs SET {updates} WHERE id=?", (*fields.values(), job_id))
+
+    def recent_jobs(self, limit=20):
+        rows = self.db.execute("SELECT id,kind,guild,channel,requested_by,config,state,progress,total,error,"
+                               "artifact,created_at,started_at,finished_at FROM archive_jobs "
+                               "ORDER BY created_at DESC LIMIT ?", (limit,))
+        return [Job(*row) for row in rows]

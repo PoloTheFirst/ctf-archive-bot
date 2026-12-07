@@ -4,7 +4,13 @@ version = "1.1.0-dev.1"
 license = "GPL-3.0-or-later"
 description = "A workstation-backed Discord challenge archive and status picker"
 requires-python = ">=3.11"
-dependencies = ["discord.py>=2.5,<3"]
+dependencies = [
+    "cryptography>=51.0.1",
+    "discord.py>=2.5,<3",
+    "fastapi>=0.165.2",
+    "pydantic>=2.14.4",
+    "uvicorn>=0.55.0",
+]
 
 [project.scripts]
 ctf-archive-bot = "ctf_archive_bot.cli:main"

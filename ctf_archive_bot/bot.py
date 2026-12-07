@@ -19,7 +19,12 @@ log = logging.getLogger(__name__)
 
 
 class Bot(discord.Client):
-    def __init__(self, repo, archive, channel_id, current, remote, branch, publish, first_number=4):
+    def __init__(self, settings):
+        repo, archive, channel_id = settings.repo, settings.archive, settings.channel_id
+        current, remote, branch, publish = settings.current, settings.remote, settings.branch, settings.publish
+        first_number = settings.first_number
+        self.settings = settings
+        self.token = settings.token
         intents = discord.Intents.none()
         intents.guilds = True
         intents.members = True
@@ -27,7 +32,7 @@ class Bot(discord.Client):
         self.repo, self.archive, self.anchor_id = repo, archive, channel_id
         self.first_number = first_number
         self.remote, self.branch, self.publish_catalog = remote, branch, publish
-        self.store = Store(repo / ".runtime" / "bot.sqlite3")
+        self.store = Store(settings.db_path)
         self.work = asyncio.Lock()
         self.publisher = Publisher(self, self.store, repo, archive, current)
         self.tree = app_commands.CommandTree(self)
@@ -42,14 +47,27 @@ class Bot(discord.Client):
         if not isinstance(anchor, CHANNEL_TYPES):
             raise ValueError("The configured competition channel must be a text or forum channel")
         self.store.bind(anchor.guild.id, self.publisher.current, anchor.id)
+        self.register(anchor.guild)
+        await self.tree.sync(guild=anchor.guild)
+        self.background = [asyncio.create_task(self.watcher.run()), asyncio.create_task(self.heartbeat()),
+                           asyncio.create_task(self.thread_status.run(anchor.guild.id))]
+
+    def register(self, guild):
         group = app_commands.Group(name="ctf", description="Competition challenge archive")
         group.command(name="refresh", description="Compare the archive with the catalog and publish challenges")(self.refresh)
         group.command(name="status", description="Check the bot connection, archive watcher and latest scans")(self.show_status)
         group.command(name="update", description="Choose a competition, category and challenge to update")(self.update_challenge)
-        self.tree.add_command(group, guild=anchor.guild)
-        await self.tree.sync(guild=anchor.guild)
-        self.background = [asyncio.create_task(self.watcher.run()), asyncio.create_task(self.heartbeat()),
-                           asyncio.create_task(self.thread_status.run(anchor.guild.id))]
+        self.tree.add_command(group, guild=guild)
+
+    async def publish_commands(self):
+        """Log in once, register the guild commands and leave without starting the bot."""
+        await self.login(self.token)
+        try:
+            channel = await self.fetch_channel(self.anchor_id)
+            self.register(channel.guild)
+            await self.tree.sync(guild=channel.guild)
+        finally:
+            await self.close()
 
     async def on_raw_thread_update(self, payload):
         name = payload.data.get("name", "")

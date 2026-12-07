@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -10,6 +11,7 @@ import discord
 
 from ctf_archive_bot.archive import Challenge, encode, scan
 from ctf_archive_bot.bot import Bot
+from ctf_archive_bot.config import load as load_settings
 from ctf_archive_bot.discord_sync import Publisher, card_payload, enroll_members, marker, title
 from ctf_archive_bot.picker import Picker
 from ctf_archive_bot.state import Store
@@ -160,7 +162,9 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_registered_status_shows_health_and_update_opens_picker(self):
         (self.root / ".runtime").mkdir()
-        async with Bot(self.root, self.root / "archive", 21, "4-current", "", "main", False) as bot:
+        settings = replace(load_settings(self.root, local=True), channel_id=21, current="4-current",
+                           archive=self.root / "archive")
+        async with Bot(settings) as bot:
             with patch.object(bot, "fetch_channel", return_value=self.parent), patch.object(bot.tree, "sync"):
                 await bot.setup_hook()
             group = bot.tree.get_command("ctf", guild=self.parent.guild)
