@@ -180,7 +180,27 @@
       },
       "authorable": true,
       "evidence": "Working tree on feat/v1.2.0-delta."
+    },
+    {
+      "id": "1.2.1",
+      "versionName": "1.2.1",
+      "versionCode": 1020100,
+      "root": "docs/history/bot/v1.2.1",
+      "documentKey": "bot-1.2.1-code1020100",
+      "documentTrack": "bot",
+      "documentCategories": {
+        "development": "development",
+        "authentication": "authentication",
+        "documentation": "documentation",
+        "policies": "policies",
+        "qa": "qa",
+        "bugfix": "bugfix",
+        "release": "release",
+        "publication": "publication"
+      },
+      "authorable": true,
+      "evidence": "Working tree on fix/v1.2.1-runtime after the 2026-12-08 runtime incident."
     }
   ],
-  "current": "1.2.0"
+  "current": "1.2.1"
 }
