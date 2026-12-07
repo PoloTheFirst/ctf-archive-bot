@@ -1,4 +1,5 @@
 import sqlite3
+import time
 from dataclasses import dataclass
 
 from .archive import EVENT, challenge_id, competition_number, replaced_paths
@@ -35,6 +36,7 @@ class Writeup:
     parent: int
     challenge: str
     author_id: int
+    author_name: str
     body: str
     visibility: str
     link: str | None
@@ -199,11 +201,12 @@ class Store:
             "SELECT challenge FROM submissions WHERE parent=? AND reverted_at IS NULL", (parent,))}
 
     # --- write-ups -----------------------------------------------------
-    def add_writeup(self, parent, challenge, author, body, visibility, link):
+    def add_writeup(self, parent, challenge, author, author_name, body, visibility, link):
         with self.db:
-            cur = self.db.execute("INSERT INTO writeups(parent,challenge,author_id,body,visibility,link,"
-                                  "state,created_at) VALUES(?,?,?,?,?,?,'posted',?)",
-                                  (parent, challenge, author, body, visibility, link, int(time.time())))
+            cur = self.db.execute("INSERT INTO writeups(parent,challenge,author_id,author_name,body,"
+                                  "visibility,link,state,created_at) VALUES(?,?,?,?,?,?,?,'posted',?)",
+                                  (parent, challenge, author, author_name, body, visibility, link,
+                                   int(time.time())))
         return cur.lastrowid
 
     def add_writeup_file(self, writeup, name, size, sha256, stored):
@@ -212,7 +215,7 @@ class Store:
                             (writeup, name, size, sha256, stored))
 
     def writeup(self, writeup_id):
-        row = self.db.execute("SELECT id,parent,challenge,author_id,body,visibility,link,state,folder,"
+        row = self.db.execute("SELECT id,parent,challenge,author_id,author_name,body,visibility,link,state,folder,"
                               "created_at FROM writeups WHERE id=?", (writeup_id,)).fetchone()
         return Writeup(*row) if row else None
 

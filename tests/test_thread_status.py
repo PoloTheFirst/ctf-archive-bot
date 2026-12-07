@@ -29,7 +29,7 @@ class ThreadStatusTests(unittest.IsolatedAsyncioTestCase):
                                    fetch_channel=AsyncMock(), first_number=4)
         self.bot.publisher = Publisher(self.bot, self.store, repo, self.bot.archive, "4-example")
         self.sync = self.bot.thread_status = ThreadStatusSync(self.bot)
-        self.thread = self.track(2, 3, "example", "misc - Example")
+        self.thread = self.track(2, 3, "example", "misc - example")
         self.bot.fetch_channel.return_value = self.thread
 
     def track(self, parent, ident, key, name):
@@ -49,22 +49,23 @@ class ThreadStatusTests(unittest.IsolatedAsyncioTestCase):
         payload = SimpleNamespace(guild_id=1, parent_id=parent, thread_id=ident, data={"name": name})
         await Bot.on_raw_thread_update(self.bot, payload)
 
-    async def test_manual_rename_and_change_of_mark(self):
-        for mark, expected in [("✅", "solved"), ("☑", "upsolved"), ("✅", "solved"), ("☑️", "upsolved")]:
+    async def test_manual_mark_is_not_a_solve_and_is_audited(self):
+        # D8: only a confirmed flag changes status, so a hand-typed mark never reaches the store.
+        for mark in ["✅", "☑", "✅", "☑️"]:
             self.thread.name = mark + " Friends’ custom title"
             await self.event(self.thread.name)
             card = self.store.card(2, self.identifiers["example"])
-            self.assertEqual((card.status, card.applied), (expected, expected))
+            self.assertEqual((card.status, card.applied), ("unfinished", "unfinished"))
             self.bot.fetch_channel.reset_mock()
-            await self.event(self.thread.name)
-            self.bot.fetch_channel.assert_not_awaited()
-        self.thread.edit.assert_not_awaited()
-        self.thread.add_user.assert_not_awaited()
+        rows = self.store.db.execute("select subject from audit where action = 'status.manual'").fetchall()
+        self.assertTrue(rows and all(row[0] == "4-example/misc/example" for row in rows), rows)
         await self.event("Example with ✅ in the middle")
         await self.event("✅ Untracked thread", ident=88)
         await self.event("✅ Another parent", parent=99)
         self.bot.fetch_channel.assert_not_awaited()
-        self.assertEqual(self.store.card(2, self.identifiers["example"]).status, "upsolved")
+        self.thread.edit.assert_not_awaited()
+        self.thread.add_user.assert_not_awaited()
+        self.assertEqual(self.store.card(2, self.identifiers["example"]).status, "unfinished")
 
     async def test_rename_excludes_old_thread_from_events_and_scans_before_retirement(self):
         old = self.bot.archive / "4-example" / "misc"
@@ -95,7 +96,7 @@ class ThreadStatusTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
             self.assertFalse(stale.done())
             self.store.checkpoint(2, self.identifiers["example"], status="unfinished", applied="unfinished")
-            self.thread.name = "misc - Example"
+            self.thread.name = "misc - example"
         await stale
         self.assertEqual(self.store.card(2, self.identifiers["example"]).status, "unfinished")
         self.bot.fetch_channel.reset_mock()
@@ -104,6 +105,19 @@ class ThreadStatusTests(unittest.IsolatedAsyncioTestCase):
         self.bot.fetch_channel.assert_not_awaited()
         card = self.store.card(2, self.identifiers["example"])
         self.assertEqual((card.status, card.applied), ("upsolved", "unfinished"))
+
+    async def test_reachable_parent_restores_the_recorded_status(self):
+        entry = self.entries[("4-example", "misc", "example")]
+        channel = SimpleNamespace(id=2)
+        self.bot.get_channel = MagicMock(return_value=channel)
+        self.thread.name = "✅ Friends’ custom title"
+        await self.sync.observe(2, 3, self.thread.name, entry.key)
+        card = self.store.card(2, self.identifiers["example"])
+        self.assertEqual((card.status, card.applied), ("unfinished", "unfinished"))
+        self.thread.edit.assert_awaited()
+        self.assertIn("misc - example", self.thread.edit.await_args.kwargs.get("name", self.thread.name))
+        self.thread.send.assert_awaited_once()
+        self.assertIn("/ctf submit", self.thread.send.await_args.args[0])
 
     async def test_scan_catches_active_and_archived_marks_without_archive_changes(self):
         self.thread.name = "✅ First"
@@ -122,8 +136,8 @@ class ThreadStatusTests(unittest.IsolatedAsyncioTestCase):
         self.bot.fetch_channel.side_effect = [self.thread, gone, archived]
         await self.sync.scan(guild)
         self.assertGreater(self.sync.last_scan, 0)
-        self.assertEqual(self.store.card(2, self.identifiers["example"]).status, "solved")
-        self.assertEqual(self.store.card(4, self.identifiers["archived"]).status, "upsolved")
+        self.assertEqual(self.store.card(2, self.identifiers["example"]).status, "unfinished")
+        self.assertEqual(self.store.card(4, self.identifiers["archived"]).status, "unfinished")
         self.assertEqual(self.store.card(4, self.identifiers["missing"]).status, "unfinished")
         self.assertEqual([call.args[0] for call in self.bot.fetch_channel.await_args_list], [3, 6, 5])
         archived.edit.assert_not_awaited()

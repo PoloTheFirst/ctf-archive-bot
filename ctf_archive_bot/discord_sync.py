@@ -167,8 +167,12 @@ class Publisher:
         return thread
 
     async def apply_status(self, parent, entry, status):
-        ident = entry.identifier
         async with self.status_lock:
+            return await self.apply_status_locked(parent, entry, status)
+
+    async def apply_status_locked(self, parent, entry, status):
+        ident = entry.identifier
+        if True:
             if not has_challenge_folder(self.archive, entry.key):
                 raise ValueError("This challenge folder has moved or disappeared. Open /ctf update again.")
             card = self.store.card(parent.id, ident)

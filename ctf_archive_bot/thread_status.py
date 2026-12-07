@@ -39,10 +39,24 @@ class ThreadStatusSync:
                 return
             # The event or list response may predate a picker edit. Confirm the current title under its lock.
             thread = await self.bot.fetch_channel(thread_id)
-            if isinstance(thread, discord.Thread) and thread.parent_id == parent:
-                current = marked_status(thread.name)
-                if current and current != card.status and has_challenge_folder(self.bot.archive, path):
-                    self.bot.store.checkpoint(parent, key, status=current, applied=current)
+            if not isinstance(thread, discord.Thread) or thread.parent_id != parent:
+                return
+            current = marked_status(thread.name)
+            if not current or current == card.status or not has_challenge_folder(self.bot.archive, path):
+                return
+            # Only a confirmed flag may change status (D8). A hand edit is reverted and audited.
+            get_channel = getattr(self.bot, "get_channel", lambda _id: None)
+            channel = get_channel(parent)
+            entry = read_catalog(self.bot.repo / ".runtime" / CATALOG, self.bot.first_number).get(path)
+            self.bot.store.audit(0, "status.manual", "/".join(path),
+                                 "title changed without a confirmed flag")
+            if channel is not None and entry is not None:
+                await self.bot.publisher.apply_status_locked(channel, entry, card.status)
+                try:
+                    await thread.send("Status is set by /ctf submit. A manual rename does not record a solve, "
+                                      "so the previous title was restored.")
+                except discord.HTTPException:
+                    pass
 
     async def scan(self, guild):
         store = self.bot.store

@@ -75,6 +75,7 @@ MIGRATIONS = (
             parent INTEGER NOT NULL,
             challenge TEXT NOT NULL,
             author_id INTEGER NOT NULL,
+            author_name TEXT NOT NULL DEFAULT '',
             body TEXT NOT NULL,
             visibility TEXT NOT NULL DEFAULT 'public',
             link TEXT,

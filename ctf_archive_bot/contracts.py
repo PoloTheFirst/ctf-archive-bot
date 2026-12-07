@@ -1,0 +1,74 @@
+"""Validated command payloads. Discord modals and the Control API share these models."""
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class Payload(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class PullConfig(Payload):
+    event: str
+    members: list[int] = Field(default_factory=list, max_length=2000)
+    categories: list[str] = Field(default_factory=list, max_length=100)
+    mode: Literal["now", "save", "both"] = "now"
+    scope: Literal["unfinished", "all", "thread"] = "unfinished"
+    preset: str | None = Field(default=None, max_length=80)
+    thread: int | None = None
+
+    @field_validator("members")
+    @classmethod
+    def _member_ids(cls, value):
+        if any(not isinstance(item, int) or item <= 0 for item in value):
+            raise ValueError("member ids must be positive integers")
+        return list(dict.fromkeys(value))
+
+    @field_validator("categories")
+    @classmethod
+    def _categories(cls, value):
+        if any(not item or "/" in item for item in value):
+            raise ValueError("categories must be plain names")
+        return list(dict.fromkeys(value))
+
+
+class DownloadConfig(Payload):
+    event: str
+    categories: list[str] = Field(default_factory=list, max_length=100)
+    include_thread_log: bool = True
+    thread: int | None = None
+    scope: Literal["event", "challenge"] = "event"
+
+
+class AlarmConfig(Payload):
+    name: str = Field(min_length=1, max_length=120)
+    start_at: int = Field(gt=0)
+    end_at: int | None = Field(default=None, gt=0)
+    ctftime_id: str | None = Field(default=None, max_length=40)
+    offsets: list[int] = Field(default_factory=list, max_length=8)
+    channel: int
+    mention: str | None = Field(default=None, max_length=200)
+    sync_event: bool = False
+    auto_crawl: bool = False
+
+    @field_validator("offsets")
+    @classmethod
+    def _offsets(cls, value):
+        allowed = {24 * 3600, 6 * 3600, 3600, 900, 300, 0}
+        unknown = set(value) - allowed
+        if unknown:
+            raise ValueError("unknown reminder offset")
+        return sorted(set(value), reverse=True)
+
+    @field_validator("end_at")
+    @classmethod
+    def _end_after_start(cls, value, info):
+        start = info.data.get("start_at")
+        if value is not None and start is not None and value <= start:
+            raise ValueError("the end time must be after the start time")
+        return value
+
+
+class PresetRule(Payload):
+    name: str = Field(min_length=1, max_length=80)
+    pull: PullConfig

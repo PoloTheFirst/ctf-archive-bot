@@ -168,7 +168,8 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(bot, "fetch_channel", return_value=self.parent), patch.object(bot.tree, "sync"):
                 await bot.setup_hook()
             group = bot.tree.get_command("ctf", guild=self.parent.guild)
-            self.assertEqual({cmd.name for cmd in group.commands}, {"refresh", "status", "update"})
+            self.assertTrue({"refresh", "status", "update", "submit", "writeup", "flag", "mark"}
+                        <= {cmd.name for cmd in group.commands})
             interaction = MagicMock(guild=self.parent.guild)
             send = interaction.response.send_message = AsyncMock()
             status = group.get_command("status")
@@ -218,6 +219,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         bot.work = asyncio.Lock()
         bot.available.return_value = {"29-event": self.parent}
         bot.publisher.apply_status = AsyncMock(return_value="https://discord.com/channels/22/23")
+        bot.submissions.open_modal = AsyncMock()
         interaction = MagicMock(user=SimpleNamespace(id=3), guild=SimpleNamespace(id=22))
         interaction.response.edit_message = AsyncMock()
         interaction.response.defer = AsyncMock()
@@ -232,11 +234,12 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         await picker.children[-1].callback(interaction)
         self.assertEqual(picker.children[0].options[0].label, "4-event")
         await next(b for b in picker.children if getattr(b, "label", "") == "Previous page").callback(interaction)
-        for choice in [0, 0, 0, 1]:
+        for choice in [0, 0, 0]:
             select = picker.children[0]
             select._values = [str(choice)]
             await select.callback(interaction)
-        bot.publisher.apply_status.assert_awaited_once_with(self.parent, entries[("29-event","category","challenge")], "solved")
+        bot.submissions.open_modal.assert_awaited_once_with(interaction, "29-event/category/challenge")
+        bot.publisher.apply_status.assert_not_awaited()
 
     def test_prompt_inventory_and_linked_media_only(self):
         folder = self.p.archive.joinpath(*self.entry.key)
