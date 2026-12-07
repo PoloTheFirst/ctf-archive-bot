@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "fingerprint": "d8410ea8a2798d7feed21cdf9e92bd24c56f3da03c3784c2502acf7922a922be",
+  "fingerprint": "d2a5369475c4260c1e69e8c925546cfcc40aee5212779586ed02e7a8fd7c5c1e",
   "files": [
     {
       "version": "current-source",
@@ -29,8 +29,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "CHANGELOG.md",
-      "sha256": "d36d3263d516dda1ad3f492590f36f09cd0eb7f8e646b3c9bdf1564bcdf2018d",
-      "bytes": 4838
+      "sha256": "f92d2b65865534077dd0617612e1407cab424f717da4f396aa4ed6377c026ea2",
+      "bytes": 5144
     },
     {
       "version": "current-source",

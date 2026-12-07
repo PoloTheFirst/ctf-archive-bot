@@ -27,6 +27,7 @@ Version 1.4.1 closes the gap that made `/ctf download` useless for anything larg
 - Fixed `/ctf download` announcing a package above 8 MiB with no attachment, no link and no button, which left the reported 763.8 MB archive undownloadable.
 - Fixed the ready card reporting the manifest file count as `Challenges`; the count is now the number of packaged challenges.
 - Fixed the write-up review path selecting nothing: write-ups are stored under the challenge digest, and the new pending-query uses it.
+- Fixed `/ctf writeup add` answering "Update incomplete" once the challenge was picked: the write-up modal used `discord.ui.StringSelect`, which discord.py 2.7.1 does not have, so the form never opened.
 
 ### Removed
 
@@ -34,11 +35,11 @@ Version 1.4.1 closes the gap that made `/ctf download` useless for anything larg
 
 ### Tests
 
-- 185 application tests pass (160 before): 11 download tests including the one-challenge package, the presigned button and the attach path; 9 duplicate tests; 7 publish tests against a loopback S3 stand-in with an independent SigV4 implementation; 15 Discord tests covering the picker on every converted command and the write-up select; the 1.4.0 channel routes keep their 19 tests.
+- 198 application tests pass (160 before): 13 widget tests build every View and Modal and check every `discord` attribute the package references; 11 download tests including the one-challenge package, the presigned button and the attach path; 9 duplicate tests; 7 publish tests against a loopback S3 stand-in with an independent SigV4 implementation; 15 Discord tests covering the picker on every converted command and the write-up select; the 1.4.0 channel routes keep their 19 tests.
 
 ### Verified
 
-- `python -m unittest discover -s tests -q` passes with 185 tests.
+- `python -m unittest discover -s tests -q` passes with 198 tests.
 - `python3 tools/version_code.py --check` prints `1.4.1 1040100` and exits 0.
 - `python3 tools/docs/manage.py check` exits 0 after `python3 tools/docs/manage.py refresh`.
 - `tools/duplicates.py` on the live catalog reports the two 4-bi0sCTF collisions (`The_Assailant`, `Zero_Hour`) and changes nothing.
