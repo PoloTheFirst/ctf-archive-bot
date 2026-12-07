@@ -60,7 +60,8 @@ class ApiTests(unittest.TestCase):
         self.addCleanup(self.store.db.close)
         self.guild = MagicMock(id=1)
         self.entries = [{"parent": 2, "key": ["4-example", "misc", "warmup"], "identifier": "abc"}]
-        self.queue = SimpleNamespace(enqueue=AsyncMock(return_value="job123"))
+        self.queue = SimpleNamespace(enqueue=AsyncMock(return_value="job123"),
+                                     audience=AsyncMock(return_value=[SimpleNamespace(id=5)]))
         self.pulls = SimpleNamespace(queue=self.queue, resolve=MagicMock(return_value=list(self.entries)))
         self.settings = SimpleNamespace(api_token="secret", runtime=self.root,
                                         archive=self.root / "archive")
@@ -502,6 +503,36 @@ class ApiTests(unittest.TestCase):
                                        json={"event": "4-example", "scope": "thread", "thread": 22})
         self.assertEqual(with_thread.status_code, 202)
         self.assertEqual(self.queue.enqueue.await_args.args[0].thread, 22)
+
+    def test_pull_dry_run_previews_without_saving_or_queueing(self):
+        response = self.client.post("/api/v1/pull", headers=self.auth, json={
+            "event": "4-example", "members": [5], "mode": "both", "preset": "weekly",
+            "scope": "all", "dry_run": True})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"dry_run": True, "event": "4-example", "scope": "all",
+                                           "mode": "both", "challenges": 1, "members": 1,
+                                           "eta_seconds": 5})
+        self.queue.enqueue.assert_not_awaited()
+        self.assertEqual(self.store.presets(1, "4-example"), {})
+        self.queue.audience.assert_awaited_once()
+        self.assertIs(self.queue.audience.await_args.args[0], self.guild)
+
+    def test_pull_dry_run_reports_an_empty_resolution(self):
+        self.pulls.resolve.return_value = []
+        response = self.client.post("/api/v1/pull", headers=self.auth,
+                                    json={"event": "4-example", "members": [5], "dry_run": True})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["challenges"], 0)
+        self.queue.enqueue.assert_not_awaited()
+        no_thread = self.client.post("/api/v1/pull", headers=self.auth,
+                                     json={"event": "4-example", "scope": "thread", "dry_run": True})
+        self.assertEqual((no_thread.status_code, no_thread.json()["error"]),
+                         (400, "thread_unsupported"))
+        self.pulls.resolve.side_effect = ValueError("This competition channel is unavailable")
+        unavailable = self.client.post("/api/v1/pull", headers=self.auth,
+                                       json={"event": "4-example", "dry_run": True})
+        self.assertEqual((unavailable.status_code, unavailable.json()["error"]),
+                         (409, "pull_unavailable"))
 
     def test_health_never_leaks_ids_or_paths(self):
         self.bot.watcher = SimpleNamespace(snapshot=lambda: {

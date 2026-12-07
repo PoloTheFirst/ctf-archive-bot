@@ -29,7 +29,7 @@ from .archive import atomic_write, component
 from .alarms import end_alarm
 from .contracts import AlarmConfig, AlarmUpdate, DownloadConfig, Payload, PullConfig
 from .migrations import SCHEMA_VERSION
-from .pull import PullPlan
+from .pull import PullPlan, eta_seconds
 from .version import API_VERSION, VERSION_CODE, __version__
 
 DEFAULT_CODES = {400: "bad_request", 403: "forbidden", 404: "not_found", 405: "method_not_allowed",
@@ -414,7 +414,7 @@ def create_app(bot):
         plan = PullPlan(event=config.event, guild=guild.id, channel=None, thread=config.thread,
                         members=list(config.members), categories=config.categories or ["*"],
                         scope=config.scope or "unfinished", mode=config.mode, preset=config.preset or "")
-        if plan.mode in {"save", "both"}:
+        if plan.mode in {"save", "both"} and not config.dry_run:
             if not plan.preset:
                 raise _fail(400, "preset_required", "mode 'save' needs a preset name")
             bot.store.save_preset(plan.guild, plan.event, plan.preset, plan.to_json(), 0)
@@ -422,6 +422,12 @@ def create_app(bot):
             plan.entries = bot.pulls.resolve(guild, plan)
         except ValueError as exc:
             raise _fail(409, "pull_unavailable", str(exc)[:300]) from None
+        if config.dry_run:
+            audience = await bot.pulls.queue.audience(guild, plan.members)
+            return JSONResponse(status_code=200, content={
+                "dry_run": True, "event": plan.event, "scope": plan.scope, "mode": plan.mode,
+                "challenges": len(plan.entries), "members": len(audience),
+                "eta_seconds": eta_seconds(len(plan.entries), len(audience))})
         if not plan.entries:
             raise _fail(409, "no_matches", "no challenge threads match this filter")
         job_id = await bot.pulls.queue.enqueue(plan, actor=0)
