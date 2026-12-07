@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "fingerprint": "938d7384bb9aa4402b16ce1f7e702ba3ca7b8883291fd3d1746d914d3c8ac05a",
+  "fingerprint": "cf2689984f11d86c5a41d7095d572412ed9e9f053ac69462fa588d7a3a1a4324",
   "files": [
     {
       "version": "current-source",
@@ -29,8 +29,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "CHANGELOG.md",
-      "sha256": "0e2e110ba436803fd9a3f5d621711b0ecd6b5882f6109301174fee3dbdb1a80c",
-      "bytes": 4432
+      "sha256": "5b3e9dd18affe080dede602a55692e78ec229075874cccb7e611669b09fb8891",
+      "bytes": 2637
     },
     {
       "version": "current-source",
@@ -82,8 +82,8 @@
       "note": "Existing document preserved during BCM migration.",
       "path": "docs/OPERATIONS.md",
       "originalPath": "docs/OPERATIONS.md",
-      "sha256": "4aebbe3add6b7691d1df5bbd675d0a08bcfd0855ffbd802bbb5040fccd3a9937",
-      "bytes": 1667
+      "sha256": "6ae74b84e019129cae223876c736fe28bdf4504b922568f7cb1a7e02021c3c40",
+      "bytes": 2783
     },
     {
       "version": "current-source",
@@ -122,8 +122,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/_meta/versions.json",
-      "sha256": "1db3bf7885b4623896976f8f3bbc54dccaf18bbf9479b37da9134dd7c69f2bb3",
-      "bytes": 5434
+      "sha256": "b5ec05f2a1552656cf7df33bc6c0737a1055b738e070621f80fd4a116579a62e",
+      "bytes": 6075
     },
     {
       "version": "current-source",
