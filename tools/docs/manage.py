@@ -25,9 +25,9 @@ else:
 ROOT = TOOL_DIR.parents[1]
 GENERATED = {'docs/README.md', 'docs/STATUS.md', 'docs/VERSIONS.md', 'docs/FILE_INDEX.md',
              'docs/_meta/catalog.json'}
-SKIP = {'.git', '.gradle', '.idea', '.kotlin', '.venv', 'venv', '__pycache__', 'build', 'dist',
-        'target', 'node_modules', '.next', '.astro', '.wrangler', '.ruff_cache', 'packaging',
-        '.documentation-backups'}
+SKIP = {'.git', '.gradle', '.idea', '.kotlin', '.venv', 'venv', '.runtime', '.worktrees', '__pycache__',
+        'build', 'dist', 'target', 'node_modules', '.next', '.astro', '.wrangler', '.ruff_cache',
+        'packaging', '.documentation-backups'}
 PINNED = {'README.md', 'AGENTS.md', 'CHANGELOG.md', 'SECURITY.md', 'PRIVACY.md',
           'PRIVACY_POLICY.md', 'TERMS_AND_CONDITIONS.md', 'THIRD_PARTY_NOTICES.md'}
 TEMPLATES = 'skills/project-blueprint/templates'
@@ -74,7 +74,8 @@ def files():
         for name in sorted(names):
             path = base / name
             rel = path.relative_to(ROOT).as_posix()
-            if rel in GENERATED or rel.startswith('app/src/main/assets/licenses/'):
+            if (rel in GENERATED
+                    or rel.startswith(('app/src/main/assets/licenses/', 'docs/prompts/local/', 'docs/prompts/_local/'))):
                 continue
             if (path.suffix.lower() in {'.md', '.rst', '.mdc', '.adoc'} or
                     rel.startswith(('docs/_meta/', 'tools/docs/')) or rel == 'tools/version_code.py'):

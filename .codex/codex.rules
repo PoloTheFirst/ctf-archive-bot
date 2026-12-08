@@ -1,0 +1,21 @@
+# Atelier Cockpit Codex CLI Command Guardrails (.codex/codex.rules)
+prefix_rule(
+    pattern = ["git", "push"], decision = "prompt",
+    justification = "Layer 1 Approval Lock: confirm before pushing Git refs.",
+)
+prefix_rule(
+    pattern = ["gh", "repo", "create"], decision = "prompt",
+    justification = "Layer 1 Approval Lock: confirm before creating remote repos.",
+)
+prefix_rule(
+    pattern = ["gh", "release"], decision = "prompt",
+    justification = "Layer 1 Approval Lock: confirm before publishing releases.",
+)
+prefix_rule(
+    pattern = [["pacman", "yay", "paru", "apt", "apt-get"], ["install", "-S", "-U", "-R"]], decision = "prompt",
+    justification = "Confirm before installing or removing system packages.",
+)
+prefix_rule(
+    pattern = ["rm", "-rf"], decision = "prompt",
+    justification = "Prevent unconfirmed recursive deletion.",
+)
