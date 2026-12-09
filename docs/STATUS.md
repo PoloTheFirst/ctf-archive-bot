@@ -7,7 +7,7 @@ Reviewed 2026-12-09 (Asia/Hong_Kong).
 
 ## Current release
 
-CTF Archive Bot 1.4.3 (code 1040300) packages thread transcripts unconditionally: the download form is Competition, Scope and Package, every challenge carries thread_log.md, and the ready card states Transcripts Included. R2 delivery, the shared challenge picker, duplicate collapsing and the write-up fixes carry over from 1.4.1 unchanged.
+CTF Archive Bot 1.5.0 (code 1050000) ships the presigned R2 download link, one competition → category → challenge picker across every challenge command, duplicate collapsing, the write-up fixes and thread transcripts packaged unconditionally with the ready card stating Transcripts Included. Schema 4 and API version 2 are unchanged.
 
 ## Download delivery
 
@@ -19,5 +19,5 @@ R2 delivery stays off while CTF_ARCHIVE_BOT_R2_ACCOUNT_ID, _BUCKET, _ACCESS_KEY_
 
 ## Next steps
 
-1. Deploy v1.4.3 to the live host, confirm /health reports version_code 1040300, then tag and push.
+1. Deploy v1.5.0 to the live host, confirm /health reports version_code 1050000, then tag and push.
 2. Add a lifecycle rule on the packages/ prefix so R2 storage does not grow past the free allowance.

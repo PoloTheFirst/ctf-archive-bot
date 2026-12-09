@@ -30,7 +30,7 @@ Set the following values in the local `.env` file. Values are plain text, one as
 | `CTF_ARCHIVE_BOT_API_TOKEN` | Bearer and HMAC secret for the Control API. Empty disables `/api/v1`. |
 | `CTF_ARCHIVE_BOT_API_HOST` | Control API bind address, default `127.0.0.1` |
 | `CTF_ARCHIVE_BOT_API_PORT` | Control API port, default `8788` |
-| `CTF_ARCHIVE_BOT_THREAD_LOG` | Reported in `/health`; packages always include transcripts since 1.4.3 |
+| `CTF_ARCHIVE_BOT_THREAD_LOG` | Reported in `/health`; packages always include transcripts since 1.5.0 |
 | `CTF_ARCHIVE_BOT_THREAD_LOG_LIMIT` | Messages captured per thread, default `5000` |
 | `CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS` | Hours before a package under `.runtime/packages/` is deleted, default `168` |
 | `CTF_ARCHIVE_BOT_R2_ACCOUNT_ID` | Cloudflare account id used to sign R2 requests; empty disables R2 delivery |
