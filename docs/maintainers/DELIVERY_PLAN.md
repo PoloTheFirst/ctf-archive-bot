@@ -121,7 +121,7 @@ New module `ctf_archive_bot/release.py`:
 
 ### 5B. Text archive: one repo, one branch per competition
 
-- New repo PoloTheFirst/ctf-archives, private by default (decision D-1).
+- New repo PoloTheFirst/ctf-dabadaba-saves, private by default (decision D-1).
 - Branch 4-bi0sCTF, layout:
 
     index.json                                  competition, per-challenge status, writeup count, package job
@@ -144,6 +144,14 @@ New module `ctf_archive_bot/release.py`:
 ### 5D. What does not change
 
 Pickers, duplicate collapsing, the download form, the write-up modal, the ready card layout, transcript packaging, the local archive on disk and SQLite schema. The R2 code, its config keys and its README rows stay as the fallback backend.
+### 5E. Repository identity
+
+- Name: `ctf-dabadaba-saves` (supersedes the earlier working name `ctf-archives`).
+- Avatar: the Kaiser Pigeon sprite the owner supplied, 100 by 100 px WebP with an alpha channel and transparent corners, sha256 645aaa0cab49855259767e2c7ea3d1e9bbe31ffb83b5dc98dcac3da97846b9eb. GitHub avatars are square, render up to 500 px and are uploaded by hand in the repository settings, so the image lives in git only as documentation.
+- Files: `assets/logo-100.webp` (the source exactly as supplied) and `assets/logo-512.png` (a 512 px upscale for places that need a larger mark).
+- The sprite is third-party game art: it belongs in this archive repository, never in the public bot repository. The upscale is soft because the source is 100 px; a larger original would remove that.
+- The layout is 5B: one branch per competition, `index.json` at the root, per-challenge folders.
+
 
 ---
 
@@ -199,6 +207,7 @@ Files: ctf_archive_bot/api.py, ctf_archive_bot/contracts.py, tests/test_api.py.
 1. README.md: a Delivery section naming both backends, the CTF_ARCHIVE_BOT_RELEASE_* keys and the archive-repo layout.
 2. CHANGELOG.md for 1.5.0, docs/_meta/status.json and docs/VERSIONS.md through tools/docs/manage.py refresh.
 3. The docs check must stay at 0 legacy link exceptions.
+4. Create the repository `ctf-dabadaba-saves`, upload the supplied sprite as its avatar, and commit `assets/logo-100.webp`, `assets/logo-512.png` and a root README describing the per-competition layout.
 
 ### Phase 6 — Release 1.5.0
 
@@ -252,7 +261,7 @@ Files: ctf_archive_bot/api.py, ctf_archive_bot/contracts.py, tests/test_api.py.
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
-| D-1 | Is ctf-archives public or private? | **Private.** A private repo cannot serve public release downloads, so packages need a separate public repo or stay on R2 |
+| D-1 | Is ctf-dabadaba-saves public or private? | **Private.** A private repo cannot serve public release downloads, so packages need a separate public repo or stay on R2 |
 | D-2 | Do release packages replace R2 or run beside it? | Replace for new packages; keep R2 configured as the fallback |
 | D-3 | Are flags pushed at all? | Digest only (5C); plaintext stays in SQLite |
 | D-4 | Do write-up attachments go into git? | Only 5 MB or less per write-up; larger stays in the package |
