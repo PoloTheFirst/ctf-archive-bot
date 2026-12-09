@@ -8,18 +8,20 @@ import discord
 from discord import app_commands
 
 from .alarms import Alarms, alarm_embed
-from .archive import atomic_write, competition_order, has_challenge_folder, read_catalog
+from .archive import atomic_write, challenge_id, competition_order, has_challenge_folder, read_catalog
 from .discord_sync import CHANNEL_TYPES, Publisher, clip, enroll_members, marked_status
-from .downloads import Downloads, DownloadModal
+from .downloads import Downloads
+from .duplicates import collapse
 from .picker import Picker
 from .pull import MODES, SCOPES, PullPlan, Pulls
 from .state import STATES, Store
-from .submissions import Submissions, WriteupModal
+from .submissions import Submissions, WriteupChoice, WriteupModal
 from .sync import CATALOG, reconcile
 from .thread_status import ThreadStatusSync
 from .watch import ArchiveWatcher
 
 log = logging.getLogger(__name__)
+UNCLAIMED_GRACE = 1.0
 
 
 class Bot(discord.Client):
@@ -69,22 +71,17 @@ class Bot(discord.Client):
         group.command(name="refresh", description="Compare the archive with the catalog and publish challenges")(self.refresh)
         group.command(name="status", description="Check the bot connection, archive watcher and latest scans")(self.show_status)
         group.command(name="update", description="Choose a competition, category and challenge")(self.update_challenge)
-        submit = group.command(name="submit", description="Submit the flag that solved a challenge")(self.submit_flag)
-        submit.autocomplete("challenge")(self.challenge_autocomplete)
+        group.command(name="submit", description="Submit the flag that solved a challenge")(self.submit_flag)
         writeup = app_commands.Group(name="writeup", description="Write-ups for archived challenges")
-        add = writeup.command(name="add", description="Post a write-up for a challenge")(self.add_writeup)
-        add.autocomplete("challenge")(self.challenge_autocomplete)
+        writeup.command(name="add", description="Post a write-up for a challenge")(self.add_writeup)
         writeup.command(name="accept", description="Copy a write-up into the archive folder")(self.accept_writeup)
         writeup.command(name="reject", description="Discard a posted write-up")(self.reject_writeup)
         group.add_command(writeup)
         flag = app_commands.Group(name="flag", description="Manage recorded flags")
-        show = flag.command(name="show", description="Reveal the recorded flag (managers only)")(self.show_flag)
-        show.autocomplete("challenge")(self.challenge_autocomplete)
-        revert = flag.command(name="revert", description="Revert a solved challenge to unfinished")(self.revert_flag)
-        revert.autocomplete("challenge")(self.challenge_autocomplete)
+        flag.command(name="show", description="Reveal the recorded flag (managers only)")(self.show_flag)
+        flag.command(name="revert", description="Revert a solved challenge to unfinished")(self.revert_flag)
         group.add_command(flag)
-        mark = group.command(name="mark", description="Correct a thread status by hand (managers only)")(self.mark)
-        mark.autocomplete("challenge")(self.challenge_autocomplete)
+        group.command(name="mark", description="Correct a thread status by hand (managers only)")(self.mark)
         pull = group.command(name="pull", description="Add members to challenge threads")(self.pull)
         pull.autocomplete("preset")(self.preset_autocomplete)
         presets = app_commands.Group(name="presets", description="Saved pull rules")
@@ -150,6 +147,28 @@ class Bot(discord.Client):
     async def on_disconnect(self):
         self.online = False
 
+    async def on_interaction(self, interaction):
+        """Answer a click that no menu claimed, instead of leaving it to time out.
+
+        Discord answers "didn't respond in time" when nothing acknowledges a
+        click within three seconds, which is what an expired menu, a restart or
+        a stale message looks like to a member.
+        """
+        if interaction.type not in (discord.InteractionType.component,
+                                    discord.InteractionType.modal_submit):
+            return
+        await asyncio.sleep(UNCLAIMED_GRACE)
+        if interaction.response.is_done():
+            return
+        message = getattr(interaction, "message", None)
+        log.warning("Nothing handled a %s interaction on message %s",
+                    interaction.type.name, getattr(message, "id", None))
+        try:
+            await interaction.response.send_message("That menu is out of date. Run the command again for a fresh one.",
+                                                    ephemeral=True)
+        except discord.HTTPException:
+            pass
+
     def write_health(self):
         raw = json.dumps(dict(self.watcher.snapshot(), last_thread_scan=self.thread_status.last_scan),
                          ensure_ascii=False).encode()
@@ -191,10 +210,23 @@ class Bot(discord.Client):
                     result[event] = channel
         return result
 
-    async def update_challenge(self, interaction: discord.Interaction):
+    def challenge_entries(self, interaction):
+        """Catalogue entries the member may act on, keyed by (event, category, name)."""
         available = self.available(interaction)
         catalog = read_catalog(self.settings.runtime / CATALOG, self.first_number)
-        entries = {k: v for k, v in catalog.items() if k[0] in available and has_challenge_folder(self.archive, k)}
+        return collapse({k: v for k, v in catalog.items()
+                         if k[0] in available and has_challenge_folder(self.archive, k)})
+
+    async def open_picker(self, interaction, on_pick=None):
+        entries = self.challenge_entries(interaction)
+        if not entries:
+            await interaction.response.send_message("No catalogued challenges are available to you.", ephemeral=True)
+            return
+        picker = Picker(self, interaction, entries, on_pick)
+        await interaction.response.send_message(picker.content(), view=picker, ephemeral=True)
+
+    async def update_challenge(self, interaction: discord.Interaction):
+        entries = self.challenge_entries(interaction)
         if not entries:
             await interaction.response.send_message("No challenges available. A server manager can run /ctf refresh.",
                                                     ephemeral=True)
@@ -282,7 +314,7 @@ class Bot(discord.Client):
         if not self.manager(interaction):
             await interaction.response.send_message("You need Manage Server or Manage Threads.", ephemeral=True)
             return
-        await interaction.response.send_modal(DownloadModal(self.downloads, self.publisher.current))
+        await self.downloads.open(interaction)
 
     # --- submissions ---------------------------------------------------
     def manager(self, interaction):
@@ -290,17 +322,16 @@ class Bot(discord.Client):
                     and (interaction.user.guild_permissions.manage_guild
                          or interaction.user.guild_permissions.manage_threads))
 
-    async def challenge_autocomplete(self, interaction, current):
-        available = self.available(interaction)
-        catalog = read_catalog(self.settings.runtime / CATALOG, self.first_number)
-        names = [f"{key[0]}/{key[1]}/{key[2]}" for key in catalog if key[0] in available]
-        return [app_commands.Choice(name=name[:100], value=name)
-                for name in names if current.casefold() in name.casefold()][:25]
+    async def submit_flag(self, interaction):
+        await self.open_picker(interaction)
 
-    async def submit_flag(self, interaction, challenge: str):
-        await self.submissions.open_modal(interaction, challenge)
+    async def add_writeup(self, interaction):
+        async def on_pick(reply, key):
+            await self.writeup_form(reply, "/".join(key))
 
-    async def add_writeup(self, interaction, challenge: str):
+        await self.open_picker(interaction, on_pick)
+
+    async def writeup_form(self, interaction, challenge):
         entry = self.submissions.entry(challenge)
         parent = self.available(interaction).get(entry.key[0]) if entry else None
         if entry is None or parent is None:
@@ -308,10 +339,20 @@ class Bot(discord.Client):
             return
         await interaction.response.send_modal(WriteupModal(self.submissions, entry, parent))
 
-    async def accept_writeup(self, interaction, writeup_id: int):
+    async def accept_writeup(self, interaction, writeup_id: int = None):
         if not self.manager(interaction):
             await interaction.response.send_message("Manage Server permission is required.", ephemeral=True)
             return
+        if writeup_id is not None:
+            await self.accept_writeup_id(interaction, writeup_id)
+            return
+
+        async def on_pick(reply, key):
+            await self.choose_writeup(reply, key, "accept")
+
+        await self.open_picker(interaction, on_pick)
+
+    async def accept_writeup_id(self, interaction, writeup_id):
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             path = await asyncio.to_thread(self.submissions.accept_writeup, writeup_id, interaction.user.id)
@@ -320,10 +361,34 @@ class Bot(discord.Client):
             return
         await interaction.followup.send(f"Write-up {writeup_id} archived under {path}.", ephemeral=True)
 
-    async def reject_writeup(self, interaction, writeup_id: int):
+    async def reject_writeup(self, interaction, writeup_id: int = None):
         if not self.manager(interaction):
             await interaction.response.send_message("Manage Server permission is required.", ephemeral=True)
             return
+        if writeup_id is not None:
+            await self.reject_writeup_id(interaction, writeup_id)
+            return
+
+        async def on_pick(reply, key):
+            await self.choose_writeup(reply, key, "reject")
+
+        await self.open_picker(interaction, on_pick)
+
+    async def choose_writeup(self, interaction, key, action):
+        records = self.store.pending_writeups(challenge_id(key))
+        if not records:
+            await interaction.response.send_message(f"No posted write-ups are waiting for {key[2]}.", ephemeral=True)
+            return
+        view = WriteupChoice(self, interaction, key, records, action)
+        await interaction.response.send_message(view.content(), view=view, ephemeral=True)
+
+    async def review_writeup(self, interaction, record, action):
+        if action == "accept":
+            await self.accept_writeup_id(interaction, record.id)
+            return
+        await self.reject_writeup_id(interaction, record.id)
+
+    async def reject_writeup_id(self, interaction, writeup_id):
         await interaction.response.defer(ephemeral=True)
         record = self.store.writeup(writeup_id)
         if record is None or record.state != "posted":
@@ -335,26 +400,44 @@ class Bot(discord.Client):
         self.store.audit(interaction.user.id, "writeup.reject", f"writeup:{writeup_id}", "")
         await interaction.followup.send(f"Write-up {writeup_id} rejected.", ephemeral=True)
 
-    async def show_flag(self, interaction, challenge: str):
+    async def show_flag(self, interaction):
         if not self.manager(interaction):
             await interaction.response.send_message("Manage Server permission is required.", ephemeral=True)
             return
-        await self.submissions.reveal(interaction, challenge)
 
-    async def revert_flag(self, interaction, challenge: str, reason: str = "Reverted by a manager"):
+        async def on_pick(reply, key):
+            await self.submissions.reveal(reply, "/".join(key))
+
+        await self.open_picker(interaction, on_pick)
+
+    async def revert_flag(self, interaction, reason: str = "Reverted by a manager"):
         if not self.manager(interaction):
             await interaction.response.send_message("Manage Server permission is required.", ephemeral=True)
             return
+
+        async def on_pick(reply, key):
+            await self.revert_challenge(reply, "/".join(key), reason)
+
+        await self.open_picker(interaction, on_pick)
+
+    async def revert_challenge(self, interaction, challenge, reason):
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             await self.submissions.revert(interaction, challenge, reason)
         except ValueError as exc:
             await interaction.followup.send(str(exc)[:1500], ephemeral=True)
 
-    async def mark(self, interaction, challenge: str, state: str, reason: str = ""):
+    async def mark(self, interaction, state: str, reason: str = ""):
         if not self.manager(interaction):
             await interaction.response.send_message("Manage Server permission is required.", ephemeral=True)
             return
+
+        async def on_pick(reply, key):
+            await self.mark_challenge(reply, "/".join(key), state)
+
+        await self.open_picker(interaction, on_pick)
+
+    async def mark_challenge(self, interaction, challenge, state):
         entry = self.submissions.entry(challenge)
         parent = self.available(interaction).get(entry.key[0]) if entry else None
         if entry is None or parent is None:

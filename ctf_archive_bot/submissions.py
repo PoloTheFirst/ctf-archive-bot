@@ -14,12 +14,47 @@ import discord
 from . import crypto
 from .archive import atomic_write, challenge_id, has_challenge_folder
 from .discord_sync import STATES, clip, marker, title
+from .menus import claim, drop_components, drop_view
 
 log = logging.getLogger(__name__)
 
 MAX_FLAG = 256
-MAX_FILES = 5
-MAX_UPLOAD = 25 * 1024 * 1024
+MAX_FILES = 2
+MAX_UPLOAD = 20 * 1024 * 1024
+MARKDOWN_SUFFIXES = (".md", ".markdown")
+EXPAND_CHARS = 1800
+EXPAND_MESSAGES = 6
+
+
+def markdown_text(name, data):
+    """Return the text of an attachment that is a Markdown file, else None."""
+    if not str(name).lower().endswith(MARKDOWN_SUFFIXES):
+        return None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    text = text.replace("\x00", "").strip()
+    return text or None
+
+
+def expand_text(text, limit=EXPAND_CHARS):
+    """Split Markdown into Discord-sized pieces, preferring line breaks."""
+    pieces, current = [], ""
+    for line in text.splitlines(keepends=True):
+        while len(line) > limit:
+            if current:
+                pieces.append(current)
+                current = ""
+            pieces.append(line[:limit])
+            line = line[limit:]
+        if len(current) + len(line) > limit:
+            pieces.append(current)
+            current = ""
+        current += line
+    if current.strip():
+        pieces.append(current)
+    return [piece for piece in pieces if piece.strip()]
 SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -86,10 +121,10 @@ class Submissions:
         bot.store.audit(interaction.user.id, "flag.confirm", marker(entry), f"submission={ident}")
         async with bot.work:
             link = await bot.publisher.apply_status(parent, entry, target)
-        await self.announce(interaction, entry, parent, target, digest, note)
+        await self.announce(interaction, entry, parent, target, digest, note, flag)
         return link
 
-    async def announce(self, interaction, entry, parent, target, digest, note):
+    async def announce(self, interaction, entry, parent, target, digest, note, flag=None):
         card = self.bot.store.card(parent.id, entry.identifier)
         if not card or not card.message:
             return
@@ -101,7 +136,7 @@ class Submissions:
         who = getattr(interaction.user, "display_name", interaction.user.name)
         lines = [f"{STATES[target][1]} **{clean_text(entry.key[2], 120)}** solved by "
                  f"{clean_text(who, 60)} · <t:{int(time.time())}:f>",
-                 f"Flag sha256 · {digest[:16]}…"]
+                 f"Flag · {clean_text(flag, MAX_FLAG)}" if flag else f"Flag sha256 · {digest[:16]}…"]
         if note:
             lines.append(f"> {clean_text(note, 400)}")
         lines.append("Write-up is optional: /ctf writeup opens the form.")
@@ -150,19 +185,23 @@ class Submissions:
         folder = bot.settings.runtime / "inbox" / str(ident)
         folder.mkdir(parents=True, exist_ok=True)
         staged = []
+        documents = []
         total = 0
         try:
             for attachment in files:
                 data = await attachment.read()
                 total += len(data)
                 if total > MAX_UPLOAD:
-                    raise ValueError("Write-up attachments must stay under 25 MB in total.")
+                    raise ValueError("Write-up attachments must stay under 20 MB in total.")
                 name = safe_name(attachment.filename)
                 path = folder / name
                 path.write_bytes(data)
                 digest = hashlib.sha256(data).hexdigest()
                 bot.store.add_writeup_file(ident, name, len(data), digest, str(path.relative_to(bot.repo)))
                 staged.append(discord.File(io.BytesIO(data), filename=name))
+                text = markdown_text(name, data)
+                if text:
+                    documents.append((name, text))
         except ValueError:
             shutil.rmtree(folder, ignore_errors=True)
             raise
@@ -175,6 +214,15 @@ class Submissions:
                 if link:
                     head += f"\n<{link}>"
                 await thread.send(content=(head + "\n\n" + body)[:2000], files=staged[:10])
+                pieces = []
+                for name, text in documents:
+                    for index, chunk in enumerate(expand_text(text)):
+                        label = f"**{name}**" if not index else f"**{name}** (continued)"
+                        pieces.append(f"{label}\n\n{chunk}")
+                for piece in pieces[:EXPAND_MESSAGES]:
+                    await thread.send(content=piece[:2000])
+                if len(pieces) > EXPAND_MESSAGES:
+                    await thread.send(content="*The rest of the attachment is in the file.*")
             except discord.HTTPException:
                 log.warning("Cannot post the write-up for %s", entry.key)
         return ident
@@ -199,7 +247,7 @@ class Submissions:
         target = folder / "writeups" / slug
         target.mkdir(parents=True, exist_ok=True)
         document = target / "writeup.md"
-        document.write_text(record.body.rstrip() + "\n", encoding="utf-8")
+        sections = [record.body.rstrip()]
         files = []
         for name, size, digest, stored in self.bot.store.writeup_files(writeup_id):
             source = self.bot.repo / stored
@@ -207,6 +255,10 @@ class Submissions:
                 raise ValueError(f"Staged file {name} is missing.")
             shutil.copyfile(source, target / name)
             files.append({"path": f"writeups/{slug}/{name}", "bytes": size, "sha256": digest})
+            text = markdown_text(name, source.read_bytes())
+            if text:
+                sections.append(f"## {name}\n\n{text}")
+        document.write_text("\n\n".join(sections) + "\n", encoding="utf-8")
         files.append({"path": f"writeups/{slug}/writeup.md", "bytes": document.stat().st_size,
                       "sha256": hashlib.sha256(document.read_bytes()).hexdigest()})
         self.record_manifest(folder, record, slug, files)
@@ -224,6 +276,45 @@ class Submissions:
                          "link": record.link, "files": files})
         data["writeups"] = writeups[-50:]
         atomic_write(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode())
+
+
+class WriteupChoice(discord.ui.View):
+    """Pick one posted write-up of a challenge, then accept or reject it."""
+
+    def __init__(self, bot, interaction, key, records, action):
+        super().__init__(timeout=600)
+        self.bot = bot
+        self.owner = interaction.user.id
+        self.key = tuple(key)
+        self.records = list(records)
+        self.action = action
+        self.message = None
+        select = discord.ui.Select(
+            placeholder="Choose a write-up",
+            options=[discord.SelectOption(label=clip(f"#{record.id} · {record.author_name or 'anonymous'} · "
+                                                     f"{record.visibility}", 100), value=str(index))
+                     for index, record in enumerate(self.records)])
+
+        async def choose(interaction):
+            self.stop()
+            await drop_components(interaction)
+            await self.bot.review_writeup(interaction, self.records[int(select.values[0])], self.action)
+
+        select.callback = choose
+        self.add_item(select)
+
+    def content(self):
+        return f"{len(self.records)} write-up(s) waiting for /ctf writeup {self.action}."
+
+    async def interaction_check(self, interaction):
+        self.message = getattr(interaction, "message", None) or self.message
+        return await claim(interaction, self.owner)
+
+    async def on_timeout(self):
+        await drop_view(self.message)
+
+    async def on_error(self, interaction, error, item):
+        await self.bot.report_error(interaction, error)
 
 
 class FlagModal(discord.ui.Modal):
@@ -277,6 +368,7 @@ class ReviewView(discord.ui.View):
 
     @discord.ui.button(label="Edit", style=discord.ButtonStyle.secondary)
     async def edit(self, interaction, button):
+        await drop_components(interaction)
         await interaction.response.send_modal(
             FlagModal(self.flow, self.entry, self.parent, self.flag, self.note))
         self.stop()
@@ -294,7 +386,7 @@ class WriteupModal(discord.ui.Modal):
         self.body = discord.ui.TextInput(style=discord.TextStyle.paragraph, required=True, max_length=4000,
                                          placeholder="Approach, dead ends, the script that solved it…")
         self.link = discord.ui.TextInput(required=False, max_length=500, placeholder="https://…")
-        self.visibility = discord.ui.StringSelect(options=[
+        self.visibility = discord.ui.Select(options=[
             discord.SelectOption(label="Public in the thread", value="public", default=True),
             discord.SelectOption(label="Managers only", value="managers")])
         self.files = discord.ui.FileUpload(required=False, max_values=MAX_FILES)
@@ -302,7 +394,7 @@ class WriteupModal(discord.ui.Modal):
         self.add_item(discord.ui.Label(text="Link", component=self.link, description="Optional."))
         self.add_item(discord.ui.Label(text="Visibility", component=self.visibility))
         self.add_item(discord.ui.Label(text="Attachments", component=self.files,
-                                       description="Up to 5 files, 25 MB in total."))
+                                       description="Up to 2 files, 20 MB in total."))
 
     async def on_submit(self, interaction):
         await interaction.response.defer(ephemeral=True)

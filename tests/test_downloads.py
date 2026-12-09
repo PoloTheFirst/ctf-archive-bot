@@ -2,7 +2,10 @@
 import asyncio, hashlib, json, os, pathlib, sqlite3, tempfile, time, unittest
 from types import SimpleNamespace
 
-from ctf_archive_bot.downloads import Downloads, sweep_packages
+from unittest.mock import AsyncMock
+
+from ctf_archive_bot.downloads import DownloadForm, Downloads, sweep_packages
+from ctf_archive_bot.picker import Picker
 from ctf_archive_bot.state import Store
 
 
@@ -86,6 +89,58 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(entry["artifact_sha256"], hashlib.sha256(artifact.read_bytes()).hexdigest())
         self.assertEqual(entry["artifact_bytes"], artifact.stat().st_size)
 
+    def test_one_challenge_scope_downloads_only_that_challenge(self):
+        other = ("10-test-event", "Pwn", "Other")
+        self.bot.pulls = FakePulls(self.key)
+        self.bot.pulls.resolve = lambda guild, plan: [{"key": list(other)}, {"key": list(self.key)}]
+        interaction = SimpleNamespace(guild_id=1, channel_id=2, user=SimpleNamespace(id=3))
+        job_id = asyncio.run(self.downloads.enqueue(interaction, self.key[0], "challenge", False, self.key))
+        asyncio.run(self.downloads.execute(job_id))
+        job = self.store.job(job_id)
+        self.assertEqual((job.state, job.total), ("done", 1))
+        import tarfile
+        with tarfile.open(job.artifact) as tar:
+            manifest = json.loads(tar.extractfile(f"{self.key[0]}/manifest.json").read())
+        self.assertEqual([(c["category"], c["name"]) for c in manifest["challenges"]], [("Web", "Example")])
+
+    def test_announce_links_a_package_that_is_too_large_to_attach(self):
+        sent = {}
+
+        class Channel:
+            async def send(self, **options):
+                sent.update(options)
+
+        async def deliver(destination, size):
+            return "https://example.test/package.tar.gz?signature=abc"
+
+        self.bot.get_channel = lambda channel: Channel()
+        self.downloads.deliver = deliver
+        destination = self.root / "package.tar.gz"
+        destination.write_bytes(b"x")
+        job = SimpleNamespace(id="abc123", channel=2)
+        asyncio.run(self.downloads.announce(job, destination, {"bytes": 900 * 1024 * 1024, "challenges": 11981}))
+        self.assertNotIn("file", sent)
+        self.assertEqual(sent["view"].children[0].url, "https://example.test/package.tar.gz?signature=abc")
+        fields = {field.name: field.value for field in sent["embed"].fields}
+        self.assertEqual(fields["Challenges"], "11981")
+        self.assertEqual(fields["File"], "package.tar.gz")
+
+    def test_announce_attaches_a_small_package(self):
+        sent = {}
+
+        class Channel:
+            async def send(self, **options):
+                sent.update(options)
+
+        self.bot.get_channel = lambda channel: Channel()
+        destination = self.root / "small.tar.gz"
+        destination.write_bytes(b"x")
+        job = SimpleNamespace(id="abc123", channel=2)
+        asyncio.run(self.downloads.announce(job, destination, {"bytes": 1024, "challenges": 1}))
+        self.assertEqual(sent["file"].filename, "small.tar.gz")
+        sent["file"].fp.close()
+        self.assertIsNone(sent["view"])
+
     def test_sweep_packages_removes_only_expired_packages(self):
         packages = self.root / "runtime" / "packages"
         packages.mkdir(parents=True)
@@ -114,6 +169,99 @@ class DownloadTests(unittest.TestCase):
         self.bot.settings.package_ttl_hours = 4
         self.assertEqual(self.downloads.sweep(), ["stale.tar.gz"])
         self.assertFalse(stale.exists())
+
+
+class DownloadFormTests(unittest.TestCase):
+    def build(self):
+        entries = {("10-test", "Web", "A"): SimpleNamespace(identifier="a"),
+                   ("10-test", "Pwn", "B"): SimpleNamespace(identifier="b"),
+                   ("11-other", "Web", "C"): SimpleNamespace(identifier="c")}
+        bot = SimpleNamespace(publisher=SimpleNamespace(current="10-test"), report_error=AsyncMock(),
+                              store=SimpleNamespace(channels=lambda guild: {}))
+        downloads = SimpleNamespace(bot=bot, enqueue=AsyncMock(return_value="job-1"))
+        interaction = SimpleNamespace(user=SimpleNamespace(id=7))
+        return DownloadForm(downloads, interaction, entries), downloads
+
+    def edit(self):
+        return SimpleNamespace(response=SimpleNamespace(edit_message=AsyncMock()),
+                               guild=None, user=SimpleNamespace(id=7))
+
+    def test_the_form_starts_on_the_current_competition_and_unfinished_scope(self):
+        form, _ = self.build()
+        self.assertEqual((form.event, form.scope_value, form.transcript_value), ("10-test", "unfinished", "on"))
+        chosen = next(option for option in form.competition.options if option.default)
+        self.assertEqual(chosen.value, "10-test")
+        self.assertEqual([option.value for option in form.competition.options], ["11-other", "10-test"])
+        self.assertEqual(form.package.label, "Package")
+        self.assertEqual([type(child).__name__ for child in form.children],
+                         ["Select", "Select", "Select", "Button"])
+
+    def test_packaging_enqueues_the_chosen_scope(self):
+        form, downloads = self.build()
+        form.scope_value = "all"
+        form.transcript_value = "off"
+        interaction = SimpleNamespace(response=SimpleNamespace(send_message=AsyncMock()))
+        asyncio.run(form.proceed(interaction))
+        downloads.enqueue.assert_awaited_once_with(interaction, "10-test", "all", False, None)
+        self.assertIn("Job job-1", interaction.response.send_message.await_args.args[0])
+
+    def test_the_one_challenge_scope_stays_in_the_form(self):
+        form, downloads = self.build()
+        interaction = self.edit()
+        form.scope._values = ["challenge"]
+        asyncio.run(form.pick_scope(interaction))
+        self.assertIs(interaction.response.edit_message.await_args.kwargs["view"], form)
+        self.assertEqual([type(child).__name__ for child in form.children],
+                         ["Select", "Select", "Select", "Select", "Button", "Button"])
+        self.assertEqual([option.value for option in form.category.options], ["Pwn", "Web"])
+        self.assertEqual(form.category_value, "Pwn")
+        self.assertIsNone(form.challenge_value)
+        self.assertTrue(form.package.disabled)
+        self.assertIn("Pick a category and a challenge", form.content())
+        downloads.enqueue.assert_not_awaited()
+
+    def test_a_category_change_refilters_the_challenges(self):
+        form, _ = self.build()
+        form.scope_value = "challenge"
+        form.render()
+        form.category._values = ["Web"]
+        asyncio.run(form.pick_category(self.edit()))
+        self.assertEqual([option.value for option in form.challenge.options], ["A"])
+        form.challenge._values = ["A"]
+        asyncio.run(form.pick_challenge(self.edit()))
+        self.assertEqual(form.challenge_value, "A")
+        self.assertFalse(form.package.disabled)
+
+    def test_picking_a_challenge_packages_only_that_challenge(self):
+        form, downloads = self.build()
+        form.scope_value = "challenge"
+        form.category_value = "Pwn"
+        form.challenge_value = "B"
+        form.render()
+        interaction = SimpleNamespace(response=SimpleNamespace(send_message=AsyncMock()))
+        asyncio.run(form.proceed(interaction))
+        downloads.enqueue.assert_awaited_once_with(interaction, "10-test", "challenge", True,
+                                                  ("10-test", "Pwn", "B"))
+
+    def test_the_challenge_scope_refuses_an_empty_pick(self):
+        form, downloads = self.build()
+        form.scope_value = "challenge"
+        form.render()
+        interaction = SimpleNamespace(response=SimpleNamespace(send_message=AsyncMock()))
+        asyncio.run(form.proceed(interaction))
+        downloads.enqueue.assert_not_awaited()
+        self.assertIn("Pick a category and a challenge", interaction.response.send_message.await_args.args[0])
+
+    def test_back_returns_to_the_scope_select(self):
+        form, _ = self.build()
+        form.scope_value = "challenge"
+        form.challenge_value = "B"
+        form.render()
+        asyncio.run(form.leave_challenge(self.edit()))
+        self.assertEqual(form.scope_value, "all")
+        self.assertIsNone(form.challenge_value)
+        self.assertEqual([type(child).__name__ for child in form.children],
+                         ["Select", "Select", "Select", "Button"])
 
 
 if __name__ == "__main__":

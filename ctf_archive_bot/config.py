@@ -6,6 +6,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from .publish import R2Config
+
 TRUTHY = {"1", "true", "yes", "on"}
 FEATURES = ("submit", "pull", "download", "alarm", "api")
 ALIASES = {
@@ -52,6 +54,11 @@ class Settings:
     broadcast_channels: tuple[int, ...] = ()
     runtime_override: Path | None = None
     allow_fresh_state: bool = False
+    r2_account_id: str = ""
+    r2_bucket: str = ""
+    r2_access_key: str = ""
+    r2_secret_key: str = ""
+    r2_prefix: str = "packages/"
 
     @property
     def runtime(self):
@@ -63,6 +70,18 @@ class Settings:
 
     def feature(self, name):
         return name in self.features
+
+    @property
+    def r2(self):
+        if not (self.r2_account_id and self.r2_bucket and self.r2_access_key and self.r2_secret_key):
+            return None
+        return R2Config(
+            account_id=self.r2_account_id,
+            bucket=self.r2_bucket,
+            access_key=self.r2_access_key,
+            secret_key=self.r2_secret_key,
+            prefix=self.r2_prefix,
+        )
 
 
 def _value(raw, name, default=None):
@@ -120,6 +139,11 @@ def load(repo, local=False):
         broadcast_channels=_channels(_value(raw, "CTF_ARCHIVE_BOT_BROADCAST_CHANNELS", "")),
         runtime_override=runtime_override,
         allow_fresh_state=_value(raw, "CTF_ARCHIVE_BOT_ALLOW_FRESH_STATE", "0").lower() in TRUTHY,
+        r2_account_id=_value(raw, "CTF_ARCHIVE_BOT_R2_ACCOUNT_ID", ""),
+        r2_bucket=_value(raw, "CTF_ARCHIVE_BOT_R2_BUCKET", ""),
+        r2_access_key=_value(raw, "CTF_ARCHIVE_BOT_R2_ACCESS_KEY_ID", ""),
+        r2_secret_key=_value(raw, "CTF_ARCHIVE_BOT_R2_SECRET_ACCESS_KEY", ""),
+        r2_prefix=_value(raw, "CTF_ARCHIVE_BOT_R2_PREFIX", "packages/"),
     )
 
 
