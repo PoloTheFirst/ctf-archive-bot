@@ -1,10 +1,10 @@
 {
-  "reviewedOn": "2026-12-08",
+  "reviewedOn": "2026-12-09",
   "timeZone": "Asia/Hong_Kong",
   "facts": [
     {
       "subject": "Current release",
-      "value": "CTF Archive Bot 1.4.1 (code 1040100) publishes a package above Discord's upload limit to Cloudflare R2 and announces it with a presigned download button, shares one competition → category → challenge picker across every challenge command, and collapses duplicate challenges in every list; the 1.4.0 channel-management routes and schema 4 are unchanged."
+      "value": "CTF Archive Bot 1.4.3 (code 1040300) packages thread transcripts unconditionally: the download form is Competition, Scope and Package, every challenge carries thread_log.md, and the ready card states Transcripts Included. R2 delivery, the shared challenge picker, duplicate collapsing and the write-up fixes carry over from 1.4.1 unchanged."
     },
     {
       "subject": "Download delivery",
@@ -12,10 +12,11 @@
     },
     {
       "subject": "Local verification",
-      "value": "185 application tests, the version check and the documentation check pass; the release gate reads ctf_archive_bot/version.py, so a half-finished bump still fails."
+      "value": "219 application tests, the version check and the documentation check pass; the release gate reads ctf_archive_bot/version.py, so a half-finished bump still fails."
     }
   ],
   "nextSteps": [
-    "Verify the download button on the temporary 1.4.1 deployment with real R2 credentials, then tag and push v1.4.1."
+    "Deploy v1.4.3 to the live host, confirm /health reports version_code 1040300, then tag and push.",
+    "Add a lifecycle rule on the packages/ prefix so R2 storage does not grow past the free allowance."
   ]
 }

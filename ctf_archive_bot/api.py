@@ -647,8 +647,8 @@ def create_app(bot):
         channel = bot.store.channels(guild.id, getattr(bot, "first_number", 0)).get(config.event)
         if channel is None:
             raise _fail(409, "channel_unavailable", "this competition has no channel yet")
-        job_id = downloads.enqueue_request(config.event, config.scope, config.include_thread_log,
-                                           guild.id, channel, 0, config.challenge)
+        job_id = downloads.enqueue_request(config.event, config.scope, guild.id, channel, 0,
+                                           config.challenge)
         return {"job_id": job_id}
 
     @api.post("/archives/{job_id}/ticket", status_code=201)

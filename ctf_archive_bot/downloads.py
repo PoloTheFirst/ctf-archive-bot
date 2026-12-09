@@ -40,7 +40,7 @@ def sweep_packages(directory, ttl_hours=PACKAGE_TTL_HOURS, now=None):
 
 
 class DownloadForm(discord.ui.View):
-    """One form: competition, scope, transcripts, and the challenge drill-down in place."""
+    """One form: competition, scope, and the challenge drill-down in place."""
 
     def __init__(self, downloads, interaction, entries):
         super().__init__(timeout=600)
@@ -54,7 +54,6 @@ class DownloadForm(discord.ui.View):
         self.events = events[:25]
         self.event = current if current in self.events else (self.events[0] if self.events else "")
         self.scope_value = "unfinished"
-        self.transcript_value = "on"
         self.category_value = None
         self.challenge_value = None
         self.render()
@@ -99,14 +98,6 @@ class DownloadForm(discord.ui.View):
                          for value, label in SCOPES.items()])
             self.scope.callback = self.pick_scope
             self.add_item(self.scope)
-        self.transcript = discord.ui.Select(
-            placeholder="Thread transcript",
-            options=[discord.SelectOption(label="Include transcripts", value="on",
-                                          default=self.transcript_value == "on"),
-                     discord.SelectOption(label="Skip transcripts", value="off",
-                                          default=self.transcript_value == "off")])
-        self.transcript.callback = self.pick_transcript
-        self.add_item(self.transcript)
         if self.scope_value == "challenge":
             self.back = discord.ui.Button(label="Back", style=discord.ButtonStyle.secondary)
             self.back.callback = self.leave_challenge
@@ -120,13 +111,11 @@ class DownloadForm(discord.ui.View):
         return self
 
     def content(self):
-        transcripts = "included" if self.transcript_value == "on" else "skipped"
         if self.scope_value == "challenge":
             picked = f" · {self.challenge_value}" if self.challenge_value else ""
-            return (f"Package {self.event} (One challenge). Transcripts {transcripts}.{picked} "
+            return (f"Package {self.event} (One challenge).{picked} "
                     "Pick a category and a challenge, then press Package challenge.")
-        return (f"Package {self.event} ({SCOPES[self.scope_value]}). "
-                f"Transcripts {transcripts}. Press Package.")
+        return (f"Package {self.event} ({SCOPES[self.scope_value]}). Press Package.")
 
     async def refresh(self, interaction):
         self.render()
@@ -157,10 +146,6 @@ class DownloadForm(discord.ui.View):
         self.challenge_value = self.challenge.values[0]
         await self.refresh(interaction)
 
-    async def pick_transcript(self, interaction):
-        self.transcript_value = self.transcript.values[0]
-        await self.refresh(interaction)
-
     async def proceed(self, interaction):
         if self.scope_value == "challenge":
             if not (self.challenge_value and self.category_value):
@@ -169,13 +154,13 @@ class DownloadForm(discord.ui.View):
                 return
             key = (self.event, self.category_value, self.challenge_value)
             await drop_components(interaction)
-            await self.start(interaction, key[0], "challenge", self.transcript_value == "on", key)
+            await self.start(interaction, key[0], "challenge", key)
             return
         await drop_components(interaction)
-        await self.start(interaction, self.event, self.scope_value, self.transcript_value == "on")
+        await self.start(interaction, self.event, self.scope_value)
 
-    async def start(self, interaction, event, scope, transcript, challenge=None):
-        job_id = await self.downloads.enqueue(interaction, event, scope, transcript, challenge)
+    async def start(self, interaction, event, scope, challenge=None):
+        job_id = await self.downloads.enqueue(interaction, event, scope, challenge)
         await interaction.response.send_message(
             f"Packaging {event} ({SCOPES[scope]}). Job {job_id}. Use /ctf queue status for progress.",
             ephemeral=True)
@@ -218,13 +203,13 @@ class Downloads:
         form = DownloadForm(self, interaction, entries)
         await interaction.response.send_message(form.content(), view=form, ephemeral=True)
 
-    async def enqueue(self, interaction, event, scope, thread_log, challenge=None):
-        return self.enqueue_request(event, scope, thread_log, interaction.guild_id,
+    async def enqueue(self, interaction, event, scope, challenge=None):
+        return self.enqueue_request(event, scope, interaction.guild_id,
                                     interaction.channel_id, interaction.user.id, challenge)
 
-    def enqueue_request(self, event, scope, thread_log, guild, channel, actor=0, challenge=None):
+    def enqueue_request(self, event, scope, guild, channel, actor=0, challenge=None):
         job_id = uuid.uuid4().hex[:12]
-        config = json.dumps({"event": event, "scope": scope, "thread_log": bool(thread_log),
+        config = json.dumps({"event": event, "scope": scope, "thread_log": True,
                              "challenge": list(challenge) if challenge else None})
         self.bot.store.create_job(job_id, "archive", guild, channel, actor, config)
         self.items.put_nowait(job_id)
@@ -310,6 +295,7 @@ class Downloads:
                               description=f"Job {job.id} · {size / 1_048_576:.1f} MB")
         embed.add_field(name="File", value=destination.name)
         embed.add_field(name="Challenges", value=str(result.get("challenges", 0)))
+        embed.add_field(name="Transcripts", value="Included")
         view = None
         if size <= ATTACH_LIMIT:
             delivery = {"file": discord.File(destination)}

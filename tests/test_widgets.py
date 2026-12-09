@@ -74,7 +74,7 @@ class WidgetBuildTests(unittest.TestCase):
         bot = SimpleNamespace(publisher=SimpleNamespace(current="4-bi0sCTF"))
         view = downloads.DownloadForm(SimpleNamespace(bot=bot), interaction(), {KEY: entry()})
         self.assertEqual([type(child).__name__ for child in view.children],
-                         ["Select", "Select", "Select", "Button"])
+                         ["Select", "Select", "Button"])
         self.assertEqual(view.scope_value, "unfinished")
 
     def test_picker(self):
@@ -178,7 +178,7 @@ class MenuHandoffTests(unittest.IsolatedAsyncioTestCase):
         class FakeDownloads:
             bot = SimpleNamespace(publisher=SimpleNamespace(current="4-bi0sCTF"))
 
-            async def enqueue(self, interaction, event, scope, transcript, challenge=None):
+            async def enqueue(self, interaction, event, scope, challenge=None):
                 return "job-1"
 
         form = downloads.DownloadForm(FakeDownloads(), interaction(), {KEY: entry()})
