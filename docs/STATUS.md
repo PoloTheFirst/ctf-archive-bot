@@ -13,12 +13,16 @@ CTF Archive Bot 1.5.0 (code 1050000) ships the presigned R2 download link, one c
 
 R2 delivery stays off while CTF_ARCHIVE_BOT_R2_ACCOUNT_ID, _BUCKET, _ACCESS_KEY_ID or _SECRET_ACCESS_KEY is empty; the ready card then names the reason instead of a link and the package stays in .runtime/packages/.
 
+## Live verification
+
+The deployment checkout reports bot_version 1.5.0, version_code 1050000, schema 4 and online true. Job a338f54ae8fc packaged 24 challenges (800923275 bytes) and its ready card carries a link button whose URL answers 206 Partial Content without credentials; job e9e902fb09df packaged one challenge below the 8 MiB limit, attached to its card with Transcripts Included.
+
 ## Local verification
 
-219 application tests, the version check and the documentation check pass; the release gate reads ctf_archive_bot/version.py, so a half-finished bump still fails.
+219 application tests, the version check, the documentation check and the governance audit pass; the release gate reads ctf_archive_bot/version.py, so a half-finished bump still fails.
 
 ## Next steps
 
 1. Approve docs/maintainers/DELIVERY_PLAN.md, then implement GitHub Releases delivery and the per-competition git archive for write-ups.
-2. Deploy v1.5.0 to the live host, confirm /health reports version_code 1050000, then tag v1.5.0 and push.
-3. Add a lifecycle rule on the R2 packages/ prefix until the release backend replaces it.
+2. Add a lifecycle rule on the R2 packages/ prefix until the release backend replaces it.
+3. Rotate the Cloudflare API token and the R2 secret that were pasted into the chat.

@@ -56,8 +56,8 @@ Version 1.5.0 closes the gap that made `/ctf download` useless for anything larg
 - `python3 tools/docs/manage.py check` exits 0 after `python3 tools/docs/manage.py refresh`.
 - `tools/duplicates.py` on the live catalog reports the two 4-bi0sCTF collisions (`The_Assailant`, `Zero_Hour`) and changes nothing.
 - 1.5.0 ran live on the deployment checkout: `/health` reported `bot_version 1.5.0`, `version_code 1050000`, `schema 4`, `online true`.
-- A live `scope: all` job (24 challenges, 800923240 bytes) published to the bucket and its ready card carries a link button `Download · 763.8 MB`; the card's URL answers `206` with the full 800923240-byte object and no credentials, so a package can be handed to someone who does not have the bot.
-- A live `scope: challenge` job packaged exactly one challenge (`4-bi0sCTF/dfir/The_Assailant`, 1009 bytes) and attached it below the 8 MiB limit.
+- A live `scope: all` job `a338f54ae8fc` packaged 24 challenges, 800923275 bytes, and published to the bucket; its ready card (message `1580115454608023673`) carries `Challenges 24`, `Transcripts Included` and a link button `Download · 763.8 MB` whose URL answers `206 Partial Content` with `Content-Range: bytes 0-15/800923275` and no credentials, so a package can be handed to someone who does not have the bot.
+- A live `scope: challenge` job `e9e902fb09df` packaged exactly one challenge (`4-bi0sCTF/dfir/The_Assailant`, 1254 bytes) and attached it below the 8 MiB limit; its card shows `Challenges 1` and `Transcripts Included`.
 - A live request carrying `include_thread_log: false` produced job `68f695ed41cc` with `include_thread_log: true` and `thread_log.md`, so a caller cannot strip transcripts.
 
 ### Known limitations
