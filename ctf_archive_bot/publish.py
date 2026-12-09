@@ -104,6 +104,10 @@ def put_file(config, source, key, timeout=300.0):
             status = response.status
             body = response.read(4096).decode("utf-8", "replace")
             etag = (response.getheader("ETag") or "").strip('"')
+    except (BrokenPipeError, ConnectionResetError) as error:
+        raise PublishError(
+            f"R2 PUT {key} failed: the bucket closed the connection before reading the {size} byte "
+            f"body ({error}); the access key likely may not write to {config.bucket}") from None
     except OSError as error:
         raise PublishError(f"R2 PUT {key} failed: {error}") from None
     finally:

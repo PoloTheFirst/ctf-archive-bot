@@ -7,6 +7,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qsl, quote, urlsplit
 
 from ctf_archive_bot.config import load
@@ -128,6 +129,28 @@ class PublishTests(unittest.TestCase):
         self.assertIn("HTTP 500", message)
         self.assertIn("boom", message)
         self.assertNotIn(self.config.secret_key, message)
+
+    def test_a_closed_connection_names_the_likely_cause(self):
+        path, payload = self.source()
+
+        class Closed:
+            def __init__(self, *args, **kwargs):
+                self.sock = None
+
+            def request(self, *args, **kwargs):
+                raise BrokenPipeError(32, "Broken pipe")
+
+            def close(self):
+                pass
+
+        with patch("ctf_archive_bot.publish.http.client.HTTPConnection", Closed):
+            with self.assertRaises(PublishError) as caught:
+                put_file(self.config, path, "packages/package.tar.gz")
+        message = str(caught.exception)
+        self.assertIn("closed the connection", message)
+        self.assertIn(f"{len(payload)} byte", message)
+        self.assertIn("bucket", message)
+        self.assertNotIn("fixture-secret", message)
 
     def test_publish_package_stays_off_without_r2_settings(self):
         self.assertIsNone(publish_package(load(self.root, local=True), self.root / "absent.tar.gz"))
