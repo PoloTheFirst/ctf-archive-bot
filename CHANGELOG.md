@@ -50,12 +50,16 @@ Version 1.4.1 closes the gap that made `/ctf download` useless for anything larg
 - `python3 tools/version_code.py --check` prints `1.4.1 1040100` and exits 0.
 - `python3 tools/docs/manage.py check` exits 0 after `python3 tools/docs/manage.py refresh`.
 - `tools/duplicates.py` on the live catalog reports the two 4-bi0sCTF collisions (`The_Assailant`, `Zero_Hour`) and changes nothing.
+- 1.4.1 ran live on the deployment checkout: `/health` reported `bot_version 1.4.1`, `version_code 1040100`, `schema 4`, `online true`.
+- A live `scope: all` job (24 challenges, 800923240 bytes) published to the bucket and its ready card carries a link button `Download · 763.8 MB`; the card's URL answers `206` with the full 800923240-byte object and no credentials, so a package can be handed to someone who does not have the bot.
+- A live `scope: challenge` job packaged exactly one challenge (`4-bi0sCTF/dfir/The_Assailant`, 1009 bytes) and attached it below the 8 MiB limit.
 
 ### Known limitations
 
 - The download button needs R2 configured; without credentials a large package is announced with the reason instead of a link and stays in `.runtime/packages/`.
 - Packages are not deleted from the bucket, so storage grows with each package until a bucket lifecycle rule expires them.
 - The presigned link expires after `CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS` (168 hours by default); the ready card does not show an expiry time.
+- A package announced before the bucket accepted writes cannot be re-delivered from the card; run `/ctf download` again for a fresh package and link.
 - Duplicate variants are hidden from every picker but kept in the archive; the report is the only way to see them.
 
 **Version code/name: 1040100 / 1.4.1.**
