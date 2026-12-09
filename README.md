@@ -30,7 +30,7 @@ Set the following values in the local `.env` file. Values are plain text, one as
 | `CTF_ARCHIVE_BOT_API_TOKEN` | Bearer and HMAC secret for the Control API. Empty disables `/api/v1`. |
 | `CTF_ARCHIVE_BOT_API_HOST` | Control API bind address, default `127.0.0.1` |
 | `CTF_ARCHIVE_BOT_API_PORT` | Control API port, default `8788` |
-| `CTF_ARCHIVE_BOT_THREAD_LOG` | `on` or `off`; the default for transcripts in packages |
+| `CTF_ARCHIVE_BOT_THREAD_LOG` | Reported in `/health`; packages always include transcripts since 1.4.3 |
 | `CTF_ARCHIVE_BOT_THREAD_LOG_LIMIT` | Messages captured per thread, default `5000` |
 | `CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS` | Hours before a package under `.runtime/packages/` is deleted, default `168` |
 | `CTF_ARCHIVE_BOT_R2_ACCOUNT_ID` | Cloudflare account id used to sign R2 requests; empty disables R2 delivery |
@@ -84,7 +84,7 @@ The flag key comes from `CTF_ARCHIVE_BOT_FLAG_KEY` when set; otherwise the bot c
 
 ## Archive packages
 
-`/ctf download` asks for the competition, the scope (unfinished, all or one challenge) and whether to include thread transcripts; `One challenge` expands the form in place with a category and a challenge select, so the form is never replaced by a separate picker. The bot builds the package in the background, reports progress in `/ctf queue status`, and answers with the challenge count and the package size. A package inside Discord's 8 MiB attach limit is attached to the message. A larger package is uploaded to the bucket named by `CTF_ARCHIVE_BOT_R2_BUCKET` and announced with a **Download** button holding a presigned link, so a teammate fetches it from their own machine without the bot's host or a token. The link expires after `CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS` (168 hours by default). With no R2 credentials the card says the link is unavailable and the package stays in `.runtime/packages/`. The layout is:
+`/ctf download` asks for the competition and the scope (unfinished, all or one challenge); thread transcripts are always packaged, so there is nothing to choose; `One challenge` expands the form in place with a category and a challenge select, so the form is never replaced by a separate picker. The bot builds the package in the background, reports progress in `/ctf queue status`, and answers with the challenge count and the package size. A package inside Discord's 8 MiB attach limit is attached to the message. A larger package is uploaded to the bucket named by `CTF_ARCHIVE_BOT_R2_BUCKET` and announced with a **Download** button holding a presigned link, so a teammate fetches it from their own machine without the bot's host or a token. The link expires after `CTF_ARCHIVE_BOT_PACKAGE_TTL_HOURS` (168 hours by default). With no R2 credentials the card says the link is unavailable and the package stays in `.runtime/packages/`. The layout is:
 
 ```text
 <event_slug>/manifest.json

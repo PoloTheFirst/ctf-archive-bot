@@ -44,7 +44,7 @@ class DownloadTests(unittest.TestCase):
 
     def test_execute_writes_a_package_and_marks_the_job_done(self):
         interaction = SimpleNamespace(guild_id=1, channel_id=2, user=SimpleNamespace(id=3))
-        job_id = asyncio.run(self.downloads.enqueue(interaction, self.key[0], "all", False))
+        job_id = asyncio.run(self.downloads.enqueue(interaction, self.key[0], "all"))
         asyncio.run(self.downloads.execute(job_id))
         job = self.store.job(job_id)
         self.assertEqual(job.state, "done")
@@ -94,7 +94,7 @@ class DownloadTests(unittest.TestCase):
         self.bot.pulls = FakePulls(self.key)
         self.bot.pulls.resolve = lambda guild, plan: [{"key": list(other)}, {"key": list(self.key)}]
         interaction = SimpleNamespace(guild_id=1, channel_id=2, user=SimpleNamespace(id=3))
-        job_id = asyncio.run(self.downloads.enqueue(interaction, self.key[0], "challenge", False, self.key))
+        job_id = asyncio.run(self.downloads.enqueue(interaction, self.key[0], "challenge", self.key))
         asyncio.run(self.downloads.execute(job_id))
         job = self.store.job(job_id)
         self.assertEqual((job.state, job.total), ("done", 1))
@@ -124,6 +124,7 @@ class DownloadTests(unittest.TestCase):
         fields = {field.name: field.value for field in sent["embed"].fields}
         self.assertEqual(fields["Challenges"], "11981")
         self.assertEqual(fields["File"], "package.tar.gz")
+        self.assertEqual(fields["Transcripts"], "Included")
 
     def test_announce_attaches_a_small_package(self):
         sent = {}
@@ -188,21 +189,20 @@ class DownloadFormTests(unittest.TestCase):
 
     def test_the_form_starts_on_the_current_competition_and_unfinished_scope(self):
         form, _ = self.build()
-        self.assertEqual((form.event, form.scope_value, form.transcript_value), ("10-test", "unfinished", "on"))
+        self.assertEqual((form.event, form.scope_value), ("10-test", "unfinished"))
         chosen = next(option for option in form.competition.options if option.default)
         self.assertEqual(chosen.value, "10-test")
         self.assertEqual([option.value for option in form.competition.options], ["11-other", "10-test"])
         self.assertEqual(form.package.label, "Package")
         self.assertEqual([type(child).__name__ for child in form.children],
-                         ["Select", "Select", "Select", "Button"])
+                         ["Select", "Select", "Button"])
 
     def test_packaging_enqueues_the_chosen_scope(self):
         form, downloads = self.build()
         form.scope_value = "all"
-        form.transcript_value = "off"
         interaction = SimpleNamespace(response=SimpleNamespace(send_message=AsyncMock()))
         asyncio.run(form.proceed(interaction))
-        downloads.enqueue.assert_awaited_once_with(interaction, "10-test", "all", False, None)
+        downloads.enqueue.assert_awaited_once_with(interaction, "10-test", "all", None)
         self.assertIn("Job job-1", interaction.response.send_message.await_args.args[0])
 
     def test_the_one_challenge_scope_stays_in_the_form(self):
@@ -212,7 +212,7 @@ class DownloadFormTests(unittest.TestCase):
         asyncio.run(form.pick_scope(interaction))
         self.assertIs(interaction.response.edit_message.await_args.kwargs["view"], form)
         self.assertEqual([type(child).__name__ for child in form.children],
-                         ["Select", "Select", "Select", "Select", "Button", "Button"])
+                         ["Select", "Select", "Select", "Button", "Button"])
         self.assertEqual([option.value for option in form.category.options], ["Pwn", "Web"])
         self.assertEqual(form.category_value, "Pwn")
         self.assertIsNone(form.challenge_value)
@@ -240,7 +240,7 @@ class DownloadFormTests(unittest.TestCase):
         form.render()
         interaction = SimpleNamespace(response=SimpleNamespace(send_message=AsyncMock()))
         asyncio.run(form.proceed(interaction))
-        downloads.enqueue.assert_awaited_once_with(interaction, "10-test", "challenge", True,
+        downloads.enqueue.assert_awaited_once_with(interaction, "10-test", "challenge",
                                                   ("10-test", "Pwn", "B"))
 
     def test_the_challenge_scope_refuses_an_empty_pick(self):
@@ -261,7 +261,7 @@ class DownloadFormTests(unittest.TestCase):
         self.assertEqual(form.scope_value, "all")
         self.assertIsNone(form.challenge_value)
         self.assertEqual([type(child).__name__ for child in form.children],
-                         ["Select", "Select", "Select", "Button"])
+                         ["Select", "Select", "Button"])
 
 
 if __name__ == "__main__":

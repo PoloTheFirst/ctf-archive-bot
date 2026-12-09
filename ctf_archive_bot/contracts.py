@@ -41,6 +41,8 @@ class DownloadConfig(Payload):
     event: str
     scope: Literal["unfinished", "all", "challenge"] = "unfinished"
     challenge: list[str] | None = Field(default=None, max_length=3)
+    # Accepted so existing clients keep validating; transcripts are always included, so the
+    # value is ignored.
     include_thread_log: bool = True
 
     @field_validator("challenge")

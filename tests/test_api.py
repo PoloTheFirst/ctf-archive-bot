@@ -321,7 +321,7 @@ class ApiTests(unittest.TestCase):
                                           "include_thread_log": False}, headers=self.auth)
         self.assertEqual(response.status_code, 202)
         self.assertEqual(response.json(), {"job_id": "pkg-1"})
-        enqueue.assert_called_once_with("4-example", "all", False, 1, 2, 0, None)
+        enqueue.assert_called_once_with("4-example", "all", 1, 2, 0, None)
         unknown = self.client.post("/api/v1/archives", json={"event": "9-unknown"}, headers=self.auth)
         self.assertEqual((unknown.status_code, unknown.json()["error"]),
                          (409, "channel_unavailable"))

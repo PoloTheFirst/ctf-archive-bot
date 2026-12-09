@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "fingerprint": "deb31cadc3dad12e672cb8331604ca16d03ae469b800df9f25742871d63d4fb2",
+  "fingerprint": "7d8e618c482593514380b22a2db03cee4368d329ac731bfd0fedbbec9ccca362",
   "files": [
     {
       "version": "current-source",
@@ -29,8 +29,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "CHANGELOG.md",
-      "sha256": "62a1e413897cec3c78e24bfee3f4a7d00cb407c6300164f95fc4c678cbdf2245",
-      "bytes": 7720
+      "sha256": "b923c2050cce95e34e2e7b730c0abe7197f4d34fddb2cf3bf70b8d4821a07d7d",
+      "bytes": 2677
     },
     {
       "version": "current-source",
@@ -39,8 +39,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "README.md",
-      "sha256": "2c0ac00dda948716ca96fe76076d8a39977620e129f0a9ca4a11f70c2e07e251",
-      "bytes": 20330
+      "sha256": "f2fdef1cc3396a2d4042d95589c0e26a2c407cf1c3357584608651e621628c7a",
+      "bytes": 20378
     },
     {
       "version": "current-source",
@@ -112,8 +112,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/_meta/status.json",
-      "sha256": "a7c162d53b4f766cddde4f1b6b78cd149000c20b28e3169a379a53e50c4247f3",
-      "bytes": 1161
+      "sha256": "8080b68208529b5df3ee04616ce25cb268f6dd3f507ac7883f8da828ce48a61f",
+      "bytes": 1234
     },
     {
       "version": "current-source",
@@ -122,8 +122,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/_meta/versions.json",
-      "sha256": "3830a750f86e0449724eb5c4f117eb910b4818d127d43815587fb74152a45a05",
-      "bytes": 8817
+      "sha256": "ac7adb3ca19c2cf0a8cb3b8b3665a6adbab3facc536d86f4ed2b152b5a615080",
+      "bytes": 9539
     },
     {
       "version": "current-source",
