@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "fingerprint": "90c1c1ec5425771b2c25a0b65d8e851bc43cb1084fc9776e8f8b9241162f847e",
+  "fingerprint": "cadea002411a766dec0de2afb38d5d75f144349f8dbe545609c5a5d2f79c197c",
   "files": [
     {
       "version": "current-source",
@@ -163,8 +163,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/maintainers/DELIVERY_PLAN.md",
-      "sha256": "4cbf3d8b6f01877bbd55b83a83f0428339edb896d56bcaf0c7fa5158325de3c0",
-      "bytes": 19544
+      "sha256": "5861eab5a92d10ceb1e76044b580c97adc4eb6ae4f8d069764a6bdbabd85ab04",
+      "bytes": 21643
     },
     {
       "version": "current-source",

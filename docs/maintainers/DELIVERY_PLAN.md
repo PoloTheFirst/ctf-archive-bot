@@ -121,13 +121,13 @@ New module `ctf_archive_bot/release.py`:
 
 ### 5B. Text archive: one repo, one branch per competition
 
-- New repo PoloTheFirst/ctf-dabadaba-saves, private by default (decision D-1).
+- New repo PoloTheFirst/ctf-dabadaba-saves, **public** (decision D-1, resolved), with GPL-3.0-or-later as the intended licence.
 - Branch 4-bi0sCTF, layout:
 
     index.json                                  competition, per-challenge status, writeup count, package job
     <category>/<challenge>/manifest.json        copy of the archive manifest (submissions.py:269)
     <category>/<challenge>/writeup-<id>.md    accepted write-ups only
-    <category>/<challenge>/flags.sha256         see 5C
+    <category>/<challenge>/flags.json           see 5C (keyed digest)
 
 - Writer: new module `ctf_archive_bot/archive_repo.py` using the GitHub Git Data API (blobs, trees, commits, refs PATCH) so a write-up with several files becomes **one commit** (atomic).
 - Trigger: Submissions.accept_writeup (submissions.py:236) after the local folder is complete and the row is settled accepted. A posted submission never reaches the repo.
@@ -138,7 +138,8 @@ New module `ctf_archive_bot/release.py`:
 ### 5C. Flags — digests in git, plaintext never
 
 - A friend's /ctf submit seals the flag with AES-GCM and announces the plaintext in the thread (owner request). Pushing plaintext into a repo would make it permanent, world-readable and unrevokable.
-- The pushed `flags.sha256` holds key, sha256, a hash of the submitter id and the timestamp, and nothing reversible. /ctf flag show keeps reading the sealed value from SQLite.
+- The pushed `flags.json` holds the challenge key, an **HMAC-SHA256 keyed by a secret in `.env`**, a hash of the submitter id and the timestamp.
+A bare sha256 is not enough in a public repository: low-entropy flags are brute-forceable offline, a keyed digest is not. /ctf flag show keeps reading the sealed value from SQLite.
 - Escape hatch, only if the owner insists: a separate **private** repo holding an AES-GCM sealed blob per flag, key from .env. Plaintext still never enters git.
 
 ### 5D. What does not change
@@ -151,6 +152,10 @@ Pickers, duplicate collapsing, the download form, the write-up modal, the ready 
 - Files: `assets/logo-100.webp` (the source exactly as supplied) and `assets/logo-512.png` (a 512 px upscale for places that need a larger mark).
 - The sprite is third-party game art: it belongs in this archive repository, never in the public bot repository. The upscale is soft because the source is 100 px; a larger original would remove that.
 - The layout is 5B: one branch per competition, `index.json` at the root, per-challenge folders.
+- Visibility: **public**.
+- Licence scheme, chosen because the challenges are not the owner's work: `LICENSE` is **CC0 1.0** and covers only what this project produces (the index, the manifests, the layout, the README); `LICENSE-CODE` is **MIT** and covers any script the repository carries; `NOTICE` states that mirrored challenge material stays under its authors' terms and is included verbatim for archival study, that write-ups remain the copyright of their authors and are displayed with permission, and that the Kaiser Pigeon sprite is third-party art used as a project mark.
+- A blanket copyleft licence is deliberately not used: GPL over material the owner does not own would grant rights nobody can grant, and its source-provision duty has no meaning for someone else's handouts. The bot repository keeps its own GPL-3.0-or-later headers.
+- `NOTICE` also carries a removal policy: an organiser or an author can ask for a challenge or a write-up to be withdrawn, and the bot removes it from the branch and from later packages.
 
 
 ---
@@ -189,7 +194,7 @@ Acceptance: a real accept on the live bot creates one commit on 4-bi0sCTF contai
 
 Files: ctf_archive_bot/submissions.py (call site in confirm), ctf_archive_bot/archive_repo.py, tests/test_archive_repo.py, README.md.
 
-1. After a successful submit, write flags.sha256 for the challenge as its own commit, so flag history stays separable.
+1. After a successful submit, write `flags.json` holding the keyed digest as its own commit, so flag history stays separable.
 2. A test asserts the pushed bytes do not contain the plaintext flag.
 
 Acceptance: the pushed file holds only the digest, the submitter hash and the timestamp; /ctf flag show still returns plaintext from SQLite.
@@ -207,7 +212,7 @@ Files: ctf_archive_bot/api.py, ctf_archive_bot/contracts.py, tests/test_api.py.
 1. README.md: a Delivery section naming both backends, the CTF_ARCHIVE_BOT_RELEASE_* keys and the archive-repo layout.
 2. CHANGELOG.md for 1.5.0, docs/_meta/status.json and docs/VERSIONS.md through tools/docs/manage.py refresh.
 3. The docs check must stay at 0 legacy link exceptions.
-4. Create the repository `ctf-dabadaba-saves`, upload the supplied sprite as its avatar, and commit `assets/logo-100.webp`, `assets/logo-512.png` and a root README describing the per-competition layout.
+4. Create the repository `ctf-dabadaba-saves` as **public**, upload the supplied sprite as its avatar, and commit `assets/logo-100.webp`, `assets/logo-512.png`, a root README describing the per-competition layout, `LICENSE` (CC0 1.0), `LICENSE-CODE` (MIT) and `NOTICE` with the third-party boundary and the removal policy.
 
 ### Phase 6 — Release 1.5.0
 
@@ -226,8 +231,8 @@ Files: ctf_archive_bot/api.py, ctf_archive_bot/contracts.py, tests/test_api.py.
 | S2 | A friend's write-up reaches git unvetted | only accepted write-ups are pushed; posted never is |
 | S3 | Markdown content injects into the repository UI | files are pushed, never rendered by the bot |
 | S4 | A 20 MB attachment per write-up inflates the branch | git holds attachments only up to 5 MB total; the rest rides in the package |
-| S5 | Public releases expose transcripts | releases live on a public repo by necessity; the ready card must say the link is public |
-| S6 | Flags leak | plaintext never leaves SQLite; a digest only (5C) |
+| S5 | A public repository publishes transcripts and write-ups | accepted by the owner (D-1); the ready card must say the link is public |
+| S6 | Flags leak, or are recovered from a committed digest | plaintext never leaves SQLite, and the committed digest is HMAC-keyed so a public repository cannot be brute-forced (5C) |
 | S7 | Repository abuse or throttling (F7) | packages go to Releases, not git; git holds text only |
 | S8 | Two accepts race | one lock per repo plus retry once on 409 |
 | S9 | Accept succeeds but the push fails | the push is best effort after the local archive is settled; failure logs and audits, and never loses data |
@@ -250,10 +255,11 @@ Files: ctf_archive_bot/api.py, ctf_archive_bot/contracts.py, tests/test_api.py.
 - [ ] Accepting a write-up creates exactly one commit on branch 4-bi0sCTF with writeup-<id>.md, identical to the local writeups/writeup-<id>/writeup.md.
 - [ ] Accepting the same write-up twice creates no second change.
 - [ ] A posted write-up creates no commit.
-- [ ] The pushed flags.sha256 contains no plaintext flag, asserted on the pushed bytes.
+- [ ] The pushed `flags.json` contains no plaintext flag and no unkeyed digest, asserted on the committed bytes.
 - [ ] GET /api/v1/health reports delivery correctly for release, r2 and none.
 - [ ] Full gates pass: unittest, version check, docs check, governance audit exit 0.
 - [ ] README.md documents both backends and the repo layout; CHANGELOG.md carries the 1.5.0 section.
+- [ ] `ctf-dabadaba-saves` is public, its README states the licence boundary, and the ready card says a release link is public.
 
 ---
 
@@ -261,12 +267,13 @@ Files: ctf_archive_bot/api.py, ctf_archive_bot/contracts.py, tests/test_api.py.
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
-| D-1 | Is ctf-dabadaba-saves public or private? | **Private.** A private repo cannot serve public release downloads, so packages need a separate public repo or stay on R2 |
+| D-1 | Is ctf-dabadaba-saves public or private? | **Resolved 2026-12-09: public**, so one repository serves both the git text archive and the release payloads |
+| D-5 | Which licence, given the challenges are not the owner's work? | **Decided on the owner's delegation: CC0 1.0 for the repository's own metadata, MIT for its scripts, and a NOTICE leaving mirrored challenge material and the logo with their rights holders.** No blanket GPL, because it would claim rights the owner does not hold |
 | D-2 | Do release packages replace R2 or run beside it? | Replace for new packages; keep R2 configured as the fallback |
 | D-3 | Are flags pushed at all? | Digest only (5C); plaintext stays in SQLite |
 | D-4 | Do write-up attachments go into git? | Only 5 MB or less per write-up; larger stays in the package |
 
-**D-1 is blocking:** a private repo cannot serve public release downloads, so packages and the text archive may need two repositories. Confirm before phase 1.
+**Licence boundary (D-1 follow-up):** CC0 1.0 covers the index, the manifests and the layout; MIT covers scripts; mirrored challenge material, write-up text and the Kaiser Pigeon sprite stay with their rights holders and are named in `NOTICE`. The bot repository keeps GPL-3.0-or-later.
 
 ---
 
