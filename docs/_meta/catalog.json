@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "fingerprint": "3f74c8c761562a5e0d970796ecedb313e0bfc2923cf94133c37a0af0dad66bf1",
+  "fingerprint": "43ba7a3d797653baf2097168307f374d2a272925289d8e0129c45eff3d379edc",
   "files": [
     {
       "version": "current-source",
@@ -112,8 +112,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/_meta/status.json",
-      "sha256": "0c59617f3d385f91db37292aac1aa6bade0a8cc3458d581e03944ffc9af11a40",
-      "bytes": 1804
+      "sha256": "e5ec6e04a85e28cf591841beb27b7dacba85187500ed69e34f54592a45fd4646",
+      "bytes": 2181
     },
     {
       "version": "current-source",
@@ -163,8 +163,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/maintainers/DELIVERY_PLAN.md",
-      "sha256": "5861eab5a92d10ceb1e76044b580c97adc4eb6ae4f8d069764a6bdbabd85ab04",
-      "bytes": 21643
+      "sha256": "140523b87198ef1b57aebce5573b093e0440543b975d0205ee4939e0a26ecb7f",
+      "bytes": 21987
     },
     {
       "version": "current-source",

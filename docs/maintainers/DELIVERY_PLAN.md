@@ -148,6 +148,7 @@ Pickers, duplicate collapsing, the download form, the write-up modal, the ready 
 ### 5E. Repository identity
 
 - Name: `ctf-dabadaba-saves` (supersedes the earlier working name `ctf-archives`).
+- Created 2026-12-09 as a public skeleton at https://github.com/PoloTheFirst/ctf-dabadaba-saves with `README.md`, `LICENSE` (CC0 1.0), `LICENSE-CODE` (MIT), `NOTICE` and `assets/`. GitHub detects the licence as CC0-1.0. Only `main` exists; per-competition branches arrive with phase 2, and the avatar is set by hand in the repository settings.
 - Avatar: the Kaiser Pigeon sprite the owner supplied, 100 by 100 px WebP with an alpha channel and transparent corners, sha256 645aaa0cab49855259767e2c7ea3d1e9bbe31ffb83b5dc98dcac3da97846b9eb. GitHub avatars are square, render up to 500 px and are uploaded by hand in the repository settings, so the image lives in git only as documentation.
 - Files: `assets/logo-100.webp` (the source exactly as supplied) and `assets/logo-512.png` (a 512 px upscale for places that need a larger mark).
 - The sprite is third-party game art: it belongs in this archive repository, never in the public bot repository. The upscale is soft because the source is 100 px; a larger original would remove that.

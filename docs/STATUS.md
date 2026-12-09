@@ -21,8 +21,12 @@ The deployment checkout reports bot_version 1.5.0, version_code 1050000, schema 
 
 219 application tests, the version check, the documentation check and the governance audit pass; the release gate reads ctf_archive_bot/version.py, so a half-finished bump still fails.
 
+## Archive repository
+
+The public archive lives at https://github.com/PoloTheFirst/ctf-dabadaba-saves: CC0 1.0 for the index, manifests, layout and README, MIT for scripts, and a NOTICE that leaves mirrored challenge material and write-ups with their rights holders. The bot does not write to it yet.
+
 ## Next steps
 
-1. Approve docs/maintainers/DELIVERY_PLAN.md, then implement GitHub Releases delivery and the per-competition git archive for write-ups.
+1. Approve docs/maintainers/DELIVERY_PLAN.md, then implement GitHub Releases delivery and the per-competition git archive writer that publishes to ctf-dabadaba-saves.
 2. Add a lifecycle rule on the R2 packages/ prefix until the release backend replaces it.
 3. Rotate the Cloudflare API token and the R2 secret that were pasted into the chat.
