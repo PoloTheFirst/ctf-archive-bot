@@ -23,7 +23,7 @@ The deployment checkout reports bot_version 1.5.0, version_code 1050000, schema 
 
 ## Archive repository
 
-The public archive lives at https://github.com/PoloTheFirst/ctf-dabadaba-saves: CC0 1.0 for the index, manifests, layout and README, MIT for scripts, and a NOTICE that leaves mirrored challenge material and write-ups with their rights holders. The bot does not write to it yet.
+The public archive lives at https://github.com/PoloTheFirst/ctf-dabadaba-saves: CC0 1.0 for the index, manifests, layout and README, MIT for scripts, and a NOTICE that leaves mirrored challenge material and write-ups with their rights holders. The bot does not write to it yet. It follows Atelier Cockpit governance (AGENTS.md, atelier.yaml, docs/ATELIER_STATUS.md) and its audit passes nine of nine checks.
 
 ## Next steps
 
