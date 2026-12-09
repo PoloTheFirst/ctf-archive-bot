@@ -299,7 +299,7 @@
         "publication": "publication"
       },
       "authorable": true,
-      "evidence": "Tag v1.5.0 on main ships the presigned R2 download link, the shared challenge picker, duplicate collapsing, the write-up fixes and transcripts packaged unconditionally."
+      "evidence": "Tag v1.5.0 on main ships the presigned R2 download link, the shared challenge picker, duplicate collapsing, the write-up fixes and transcripts packaged unconditionally. docs/maintainers/DELIVERY_PLAN.md records the planned move to GitHub Releases and a per-competition git archive; nothing in it ships in 1.5.0."
     }
   ],
   "current": "1.5.0"

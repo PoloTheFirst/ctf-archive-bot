@@ -68,5 +68,6 @@ Version 1.5.0 closes the gap that made `/ctf download` useless for anything larg
 - A package announced before the bucket accepted writes cannot be re-delivered from the card; run `/ctf download` again for a fresh package and link.
 - Duplicate variants are hidden from every picker but kept in the archive; the report is the only way to see them.
 - Transcripts cannot be excluded from a package any more, so a package shared outside the team carries whatever the threads said.
+- GitHub Releases delivery and a git archive for write-ups are planned, not shipped: `docs/maintainers/DELIVERY_PLAN.md` records the design, and R2 remains the only payload backend.
 
 **Version code/name: 1050000 / 1.5.0.**

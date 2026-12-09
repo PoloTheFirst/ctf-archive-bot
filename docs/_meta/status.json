@@ -4,7 +4,7 @@
   "facts": [
     {
       "subject": "Current release",
-      "value": "CTF Archive Bot 1.5.0 (code 1050000) ships the presigned R2 download link, one competition → category → challenge picker across every challenge command, duplicate collapsing, the write-up fixes and thread transcripts packaged unconditionally with the ready card stating Transcripts Included. Schema 4 and API version 2 are unchanged."
+      "value": "CTF Archive Bot 1.5.0 (code 1050000) ships the presigned R2 download link, one competition \u2192 category \u2192 challenge picker across every challenge command, duplicate collapsing, the write-up fixes and thread transcripts packaged unconditionally with the ready card stating Transcripts Included. Schema 4 and API version 2 are unchanged."
     },
     {
       "subject": "Download delivery",
@@ -16,7 +16,8 @@
     }
   ],
   "nextSteps": [
-    "Deploy v1.5.0 to the live host, confirm /health reports version_code 1050000, then tag and push.",
-    "Add a lifecycle rule on the packages/ prefix so R2 storage does not grow past the free allowance."
+    "Approve docs/maintainers/DELIVERY_PLAN.md, then implement GitHub Releases delivery and the per-competition git archive for write-ups.",
+    "Deploy v1.5.0 to the live host, confirm /health reports version_code 1050000, then tag v1.5.0 and push.",
+    "Add a lifecycle rule on the R2 packages/ prefix until the release backend replaces it."
   ]
 }

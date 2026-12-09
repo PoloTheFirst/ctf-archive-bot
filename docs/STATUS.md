@@ -19,5 +19,6 @@ R2 delivery stays off while CTF_ARCHIVE_BOT_R2_ACCOUNT_ID, _BUCKET, _ACCESS_KEY_
 
 ## Next steps
 
-1. Deploy v1.5.0 to the live host, confirm /health reports version_code 1050000, then tag and push.
-2. Add a lifecycle rule on the packages/ prefix so R2 storage does not grow past the free allowance.
+1. Approve docs/maintainers/DELIVERY_PLAN.md, then implement GitHub Releases delivery and the per-competition git archive for write-ups.
+2. Deploy v1.5.0 to the live host, confirm /health reports version_code 1050000, then tag v1.5.0 and push.
+3. Add a lifecycle rule on the R2 packages/ prefix until the release backend replaces it.

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "fingerprint": "d605844c562bdaf77d45a4c9df358b396c0dd4065ca6bb75cdc819de8706d51d",
+  "fingerprint": "e2ae83df82c6619c26ccd809e9bca0288c900cefff951635da01924e566c3363",
   "files": [
     {
       "version": "current-source",
@@ -29,8 +29,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "CHANGELOG.md",
-      "sha256": "c7afc51dffea2ca546d98fe91d2834b58de56639e5199f8d63963524465d477b",
-      "bytes": 9197
+      "sha256": "a5f7d237c1658454b08fda701056e4dd2def48b1ef7a715c2140df2094523dc5",
+      "bytes": 9379
     },
     {
       "version": "current-source",
@@ -39,8 +39,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "README.md",
-      "sha256": "2166fed29e10b47a396e68db5ab704fee91eb3544bb68e526b0814285c527d22",
-      "bytes": 20378
+      "sha256": "8194f97d0529e2963ccb2e8f5eb2e8d119029e9f17bd75ba92b972df9a49d6dd",
+      "bytes": 20581
     },
     {
       "version": "current-source",
@@ -112,8 +112,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/_meta/status.json",
-      "sha256": "8ec792182f861656aa1aa1f193574d0923067360ef20ff51e122cdeaf9940eea",
-      "bytes": 1231
+      "sha256": "a72f57cdb34ddd2b8abe4d220ce17d7107f5af9c418b253925fce4fb2027c725",
+      "bytes": 1374
     },
     {
       "version": "current-source",
@@ -122,8 +122,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/_meta/versions.json",
-      "sha256": "d18f32e62764f811b393c887815c6136a0a28deef540024e167ea74e5dedaae5",
-      "bytes": 9553
+      "sha256": "09b365f05d69f5c187c410b27cc8bea3f9df30d48dc554561a0df8cf9b82ccc6",
+      "bytes": 9696
     },
     {
       "version": "current-source",
@@ -155,6 +155,16 @@
       "path": "docs/maintainers/CHANGELOG_GUIDELINES.md",
       "sha256": "2c1679b3ae5e291a3d5092302cb6d5811a73116a348ee92e46803bfc3fd5f9d2",
       "bytes": 1129
+    },
+    {
+      "version": "current-source",
+      "category": "governance",
+      "kind": "guide",
+      "frozen": false,
+      "note": "Maintained documentation/tooling",
+      "path": "docs/maintainers/DELIVERY_PLAN.md",
+      "sha256": "41cf1f090f2d605937a93b1f5032c7acf4fb5f9182a43eb036c7da1e735f8a89",
+      "bytes": 18430
     },
     {
       "version": "current-source",
