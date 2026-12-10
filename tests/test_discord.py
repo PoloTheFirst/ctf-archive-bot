@@ -12,7 +12,8 @@ import discord
 from ctf_archive_bot.archive import Challenge, encode, scan
 from ctf_archive_bot.bot import Bot
 from ctf_archive_bot.config import load as load_settings
-from ctf_archive_bot.discord_sync import Publisher, card_payload, enroll_members, marker, title
+from ctf_archive_bot.discord_sync import (Publisher, active_auto_pull_rule, card_payload, enroll_members,
+                                          marker, title)
 from ctf_archive_bot.picker import Picker
 from ctf_archive_bot.state import Store
 from ctf_archive_bot.submissions import WriteupChoice
@@ -477,3 +478,85 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([f.filename for f in files], ["handouts.json","sample.wav"])
         for f in files:
             f.close()
+
+
+class ThreadCreateAutoPullTests(unittest.IsolatedAsyncioTestCase):
+    """A thread opened by hand must enroll its channel rule the way a bot thread does."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Store(Path(tmp.name) / "state.sqlite")
+        self.addCleanup(self.store.db.close)
+        self.bot = SimpleNamespace(store=self.store, user=SimpleNamespace(id=42))
+        self.guild = MagicMock(id=22)
+        self.guild.get_member = MagicMock(side_effect=lambda mid: SimpleNamespace(id=mid, bot=False))
+        self.guild.fetch_member = AsyncMock(side_effect=lambda mid: SimpleNamespace(id=mid, bot=False))
+        self.thread = MagicMock(spec=discord.Thread)
+        self.thread.id, self.thread.parent_id = 23, 21
+        self.thread.guild = self.guild
+        self.thread.name = "[TEST] hand made"
+        self.thread.owner_id = 99
+        self.thread.archived = False
+        self.thread.fetch_members = AsyncMock(return_value=[])
+        self.thread.add_user = AsyncMock()
+
+    async def created(self):
+        with patch("ctf_archive_bot.bot.asyncio.sleep", new=AsyncMock()):
+            await Bot.on_thread_create(self.bot, self.thread)
+
+    def added_ids(self):
+        return [call.args[0].id for call in self.thread.add_user.await_args_list]
+
+    async def test_rule_lookup_normalises_text_ids(self):
+        self.store.save_thread_pull_rule(22, 21, True, False, [7])
+        self.assertIsNotNone(active_auto_pull_rule(self.store, "22", "21"))
+
+    async def test_thread_created_by_hand_enrolls_the_saved_rule(self):
+        self.store.save_thread_pull_rule(22, 21, True, False, [7, 8])
+        await self.created()
+        self.assertEqual(self.added_ids(), [7, 8])
+        event = self.store.recent_thread_pulls(22)[0]
+        self.assertEqual((event.channel, event.thread, event.added), (21, 23, 2))
+
+    async def test_an_uncached_member_is_fetched_before_it_is_used(self):
+        self.store.save_thread_pull_rule(22, 21, True, False, [8])
+        self.guild.get_member = MagicMock(return_value=None)
+        await self.created()
+        self.guild.fetch_member.assert_awaited_once_with(8)
+        self.assertEqual(self.added_ids(), [8])
+
+    async def test_the_invoker_is_added_when_the_rule_asks(self):
+        self.store.save_thread_pull_rule(22, 21, True, True, [7])
+        await self.created()
+        self.assertEqual(self.added_ids(), [7, 99])
+
+    async def test_a_thread_the_bot_created_is_not_enrolled_twice(self):
+        self.store.save_thread_pull_rule(22, 21, True, False, [7])
+        self.thread.owner_id = 42
+        await self.created()
+        self.thread.fetch_members.assert_not_awaited()
+        self.assertFalse(self.thread.add_user.await_args_list)
+        self.assertEqual(self.store.recent_thread_pulls(22), [])
+
+    async def test_a_marked_thread_is_left_to_its_creator(self):
+        self.store.save_thread_pull_rule(22, 21, True, False, [7])
+        self.thread.name = "\u2705misc - example"
+        await self.created()
+        self.assertFalse(self.thread.add_user.await_args_list)
+        self.assertEqual(self.store.recent_thread_pulls(22), [])
+
+    async def test_a_disabled_or_missing_rule_leaves_the_thread_alone(self):
+        self.store.save_thread_pull_rule(22, 21, False, True, [7])
+        await self.created()
+        self.thread.fetch_members.assert_not_awaited()
+        self.store.delete_thread_pull_rule(22, 21)
+        await self.created()
+        self.assertEqual(self.store.recent_thread_pulls(22), [])
+
+    async def test_an_enabled_rule_that_selects_nobody_is_still_recorded(self):
+        self.store.save_thread_pull_rule(22, 21, True, False, [])
+        await self.created()
+        self.assertFalse(self.thread.add_user.await_args_list)
+        event = self.store.recent_thread_pulls(22)[0]
+        self.assertEqual((event.added, event.skipped, event.failed), (0, 0, "[]"))
