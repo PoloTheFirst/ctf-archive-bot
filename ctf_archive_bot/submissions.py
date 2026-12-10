@@ -12,7 +12,7 @@ from pathlib import Path
 import discord
 
 from . import crypto
-from .archive import atomic_write, challenge_id, has_challenge_folder
+from .archive import atomic_write, challenge_id, has_challenge_folder, release_folder
 from .discord_sync import STATES, clip, marker, title
 from .menus import claim, drop_components, drop_view
 
@@ -241,8 +241,9 @@ class Submissions:
         if record.state != "posted":
             raise ValueError(f"This write-up is already {record.state}.")
         key = self.key_for(record.challenge)
-        folder = self.bot.archive.joinpath(*key)
-        if not has_challenge_folder(self.bot.archive, key):
+        folder = release_folder(self.bot.archive, key,
+                                getattr(getattr(self.bot, "publisher", None), "paths", None))
+        if not has_challenge_folder(self.bot.archive, key, getattr(self.bot.publisher, "paths", None)):
             raise ValueError("The challenge folder has moved or disappeared.")
         slug = f"writeup-{writeup_id}"
         target = folder / "writeups" / slug

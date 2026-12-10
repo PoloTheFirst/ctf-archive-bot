@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import io
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -22,6 +23,7 @@ from ctf_archive_bot.api import TicketBook, create_app
 from ctf_archive_bot.migrations import SCHEMA_VERSION
 from ctf_archive_bot.state import Store
 from ctf_archive_bot.version import API_VERSION, VERSION_CODE, __version__
+from ctf_archive_bot.watch import hold_state
 
 SCHEMA = "ctf-archive-bot/challenge-bundle@1"
 
@@ -99,7 +101,7 @@ class ApiTests(unittest.TestCase):
         body = response.json()
         self.assertEqual(set(body), {"status", "online", "schema", "thread_log", "queued_pulls",
                                      "api_version", "bot_version", "version_code", "threads",
-                                     "snapshot"})
+                                     "snapshot", "hold"})
         self.assertEqual((body["status"], body["online"], body["schema"]),
                          ("ok", True, SCHEMA_VERSION))
         self.assertEqual((body["api_version"], body["bot_version"], body["version_code"]),
@@ -107,7 +109,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(body["threads"], {"active": 0, "cap": 1000, "headroom": 1000})
         snapshot = body["snapshot"]
         self.assertEqual(set(snapshot), {"online", "updated", "watcher", "pending", "last_scan",
-                                         "competition", "channel_url", "last_thread_scan", "unit"})
+                                         "competition", "channel_url", "last_thread_scan", "unit",
+                                         "unbound"})
         self.assertEqual(snapshot["unit"], {"name": "ctf-archive-bot.service", "active": True})
         self.assertEqual(self.client.get("/openapi.json").status_code, 200)
 
@@ -1014,6 +1017,86 @@ class BroadcastTests(unittest.TestCase):
                               headers=self.auth)
         self.assertEqual(refused.status_code, 400)
         self.assertEqual(refused.json()["error"], "channel_not_allowed")
+class WatcherHoldTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        database = self.root / "state.sqlite3"
+        self.store = Store(str(database))
+        self.store.db.close()
+        self.store.db = sqlite3.connect(str(database), timeout=30, check_same_thread=False)
+        self.store.db.execute("PRAGMA foreign_keys=ON")
+        self.addCleanup(self.store.db.close)
+        self.settings = SimpleNamespace(control_credential="secret", runtime=self.root,
+                                        archive=self.root / "archive", broadcast_channels=())
+        self.queue = SimpleNamespace(enqueue=AsyncMock(return_value="job123"),
+                                     audience=AsyncMock(return_value=[SimpleNamespace(id=5)]))
+        self.bot = SimpleNamespace(settings=self.settings, store=self.store, guilds=[MagicMock(id=1)],
+                                   pulls=SimpleNamespace(queue=self.queue, resolve=MagicMock(return_value=[])),
+                                   publisher=SimpleNamespace(current=None), online=True)
+        self.client = TestClient(create_app(self.bot))
+        self.addCleanup(self.client.close)
+        self.auth = {"Authorization": "Bearer secret"}
+        self.environ = dict(os.environ)
+        os.environ.pop("CTF_ARCHIVE_WATCH_HOLD", None)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(self.environ)))
+
+    def hold(self):
+        return self.client.get("/api/v1/watcher/hold", headers=self.auth)
+
+    def test_defaults_to_unpaused(self):
+        self.assertEqual(self.hold().json(), {"paused": False, "source": "none", "reason": "",
+                                              "env_override": False, "updated_at": None})
+        self.assertEqual(self.client.get("/api/v1/watcher/hold").status_code, 401)
+
+    def test_round_trips_and_survives_a_reopen(self):
+        posted = self.client.post("/api/v1/watcher/hold", headers=self.auth,
+                                  json={"hold": True, "reason": "deploy window"})
+        self.assertEqual(posted.status_code, 200)
+        body = posted.json()
+        self.assertEqual((body["paused"], body["source"], body["reason"], body["env_override"]),
+                         (True, "runtime", "deploy window", False))
+        self.assertIsInstance(body["updated_at"], int)
+        self.assertEqual(self.hold().json(), body)
+        reopened = Store(self.store.db.execute("PRAGMA database_list").fetchone()[2])
+        self.addCleanup(reopened.db.close)
+        self.assertEqual(hold_state(reopened), body)
+        cleared = self.client.post("/api/v1/watcher/hold", headers=self.auth, json={"hold": False}).json()
+        self.assertEqual((cleared["paused"], cleared["reason"], cleared["source"]), (False, "", "runtime"))
+
+    def test_rejects_bad_payloads_without_storing_them(self):
+        for payload in ({}, {"reason": "x"}, {"hold": "maybe"}, {"hold": True, "extra": 1},
+                        {"hold": True, "reason": "x" * 201}):
+            self.assertEqual(self.client.post("/api/v1/watcher/hold", headers=self.auth,
+                                              json=payload).status_code, 422, payload)
+        self.assertIsNone(self.store.setting("watcher_hold"))
+
+    def test_malformed_stored_hold_falls_back_to_unpaused(self):
+        self.store.remember("watcher_hold", "{not json")
+        self.assertEqual(self.hold().json(), {"paused": False, "source": "runtime", "reason": "",
+                                              "env_override": False, "updated_at": None})
+
+    def test_environment_override_wins_and_still_records_the_request(self):
+        with unittest.mock.patch.dict(os.environ, {"CTF_ARCHIVE_WATCH_HOLD": "1"}):
+            self.assertEqual(self.hold().json(), {"paused": True, "source": "env", "reason": "",
+                                                  "env_override": True, "updated_at": None})
+            posted = self.client.post("/api/v1/watcher/hold", headers=self.auth,
+                                      json={"hold": False, "reason": "noted"}).json()
+            self.assertEqual((posted["paused"], posted["source"], posted["env_override"]),
+                             (True, "env", True))
+            self.assertIsInstance(posted["updated_at"], int)
+        after = self.hold().json()
+        self.assertEqual((after["paused"], after["source"], after["reason"], after["env_override"]),
+                         (False, "runtime", "noted", False))
+
+    def test_health_reports_the_hold_object(self):
+        body = self.client.get("/health").json()
+        self.assertEqual(body["hold"], self.hold().json())
+        self.assertEqual(set(body["hold"]),
+                         {"paused", "source", "reason", "env_override", "updated_at"})
+
+
 class RouteTests(unittest.TestCase):
     def test_routes_are_exactly_the_contract(self):
         app = create_app(SimpleNamespace(settings=SimpleNamespace(control_credential="secret")))
@@ -1047,6 +1130,7 @@ class RouteTests(unittest.TestCase):
             ("POST", "/api/v1/messages"),
             ("POST", "/api/v1/sync"),
             ("POST", "/api/v1/ingest/challenges"),
+            ("GET", "/api/v1/watcher/hold"), ("POST", "/api/v1/watcher/hold"),
         })
         self.assertFalse(hasattr(app.state, "server"))
 

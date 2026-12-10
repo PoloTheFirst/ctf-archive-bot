@@ -215,8 +215,9 @@ class Bot(discord.Client):
         """Catalogue entries the member may act on, keyed by (event, category, name)."""
         available = self.available(interaction)
         catalog = read_catalog(self.settings.runtime / CATALOG, self.first_number)
+        paths = getattr(getattr(self, "publisher", None), "paths", None)
         return collapse({k: v for k, v in catalog.items()
-                         if k[0] in available and has_challenge_folder(self.archive, k)})
+                         if k[0] in available and has_challenge_folder(self.archive, k, paths)})
 
     async def open_picker(self, interaction, on_pick=None):
         entries = self.challenge_entries(interaction)
@@ -500,8 +501,9 @@ class Bot(discord.Client):
                 await interaction.edit_original_response(content=(
                     f"{len(enrollment)} challenge threads ready. Checking server membership…"))
                 roster, eligible = None, {}
+                paths = getattr(getattr(self, "publisher", None), "paths", None)
                 for parent, thread_id, key, pulled in enrollment:
-                    if not has_challenge_folder(self.archive, key):
+                    if not has_challenge_folder(self.archive, key, paths):
                         continue
                     try:
                         thread = await self.fetch_channel(thread_id)
@@ -520,7 +522,8 @@ class Bot(discord.Client):
                         if parent.id not in eligible:
                             eligible[parent.id] = [m for m in roster if parent.permissions_for(m).view_channel]
                         added, failed = await enroll_members(thread, eligible[parent.id],
-                                                             current=lambda: has_challenge_folder(self.archive, key))
+                                                             current=lambda: has_challenge_folder(
+                                                                 self.archive, key, paths))
                         counts["joined"] += added
                         counts["member_errors"] += failed
                     except (ValueError, discord.HTTPException) as exc:

@@ -267,3 +267,10 @@ class ThreadMembersConfig(Payload):
     @classmethod
     def _members(cls, value):
         return _member_strings(value)
+
+
+class WatcherHoldConfig(Payload):
+    """A runtime watcher hold request; the reason is operator-facing audit text."""
+
+    hold: bool
+    reason: str | None = Field(default=None, max_length=200)

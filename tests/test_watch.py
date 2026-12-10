@@ -1,6 +1,7 @@
 import asyncio
 import fcntl
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -78,6 +79,52 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.w.state, self.w.pending), ("Paused by operator", 1))
         self.bot.publisher.publish.assert_not_awaited()
         self.assertEqual(self.store.delivered(22), {})
+
+    async def test_runtime_hold_pauses_without_a_restart(self):
+        (self.folder / "README.md").write_text("Sample task")
+        self.store.remember("watcher_hold", json.dumps({"hold": True, "reason": "deploy window", "updated_at": 1}))
+        await self.w.scan()
+        await self.w.scan()
+        self.assertEqual((self.w.state, self.w.pending), ("Paused by operator", 1))
+        self.bot.publisher.publish.assert_not_awaited()
+        self.store.remember("watcher_hold", json.dumps({"hold": False, "reason": "", "updated_at": 2}))
+        await self.w.scan()
+        self.assertEqual((self.w.pending, self.bot.publisher.publish.await_count), (0, 1))
+
+    async def test_renamed_competition_folder_keeps_its_channel_and_delivery(self):
+        key = ("4-event", "misc", "New")
+        (self.folder / "README.md").write_text("Sample task")
+        await self.w.scan()
+        await self.w.scan()
+        self.assertEqual((self.w.pending, self.bot.publisher.publish.await_count), (0, 1))
+        (self.archive / "4-event").rename(self.archive / "4-event26")
+        await self.w.scan()
+        self.assertEqual((self.w.state, self.w.pending), ("Watching", 0))
+        self.assertEqual(self.bot.publisher.publish.await_count, 1)
+        self.assertEqual(self.bot.publisher.publish.await_args.args[0].id, 22)
+        self.assertEqual(self.store.competition_alias(1, "4-event26"), "4-event")
+        self.assertEqual(set(self.store.delivered(22)), {challenge_id(key)})
+        self.assertEqual(self.w.snapshot()["unbound"], [])
+
+    async def test_unbound_competition_folder_opens_no_channel_and_is_reported(self):
+        for name in ("4-event", "4-unbound"):
+            folder = self.archive / name / "misc" / "Same"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "README.md").write_text("Sample task")
+        self.bot.publisher.parent = AsyncMock()
+        await self.w.scan()
+        await self.w.scan()
+        self.bot.publisher.parent.assert_not_awaited()
+        self.assertEqual([call.args[0].id for call in self.bot.publisher.publish.await_args_list], [22])
+        self.assertEqual(self.w.snapshot()["unbound"], ["4-unbound"])
+        self.assertEqual(self.w.state, "Watching · 1 unbound folder(s)")
+
+    async def test_unrenamed_scan_records_no_aliases(self):
+        (self.folder / "README.md").write_text("Sample task")
+        await self.w.scan()
+        await self.w.scan()
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM competition_alias").fetchone()[0], 0)
+        self.assertEqual(set(self.store.delivered(22)), {challenge_id(("4-event", "misc", "New"))})
 
     async def test_future_event_discovery_uses_its_own_channel(self):
         for event in ("3-old", "4-event", "5-later"):

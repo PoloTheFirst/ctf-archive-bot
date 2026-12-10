@@ -25,7 +25,7 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .archive import challenge_id
+from .archive import challenge_id, release_folder
 from .transliteration import (
     safe_category_dir_name,
     safe_challenge_dir_name,
@@ -196,6 +196,7 @@ def build_package(
     thread_logs: Mapping[tuple[str, str, str], str],
     include_thread_log: bool,
     generated_at: datetime | str | None = None,
+    paths: Mapping[str, Path] | None = None,
 ) -> dict:
     """Write destination and return its path, size, digest, manifest and file count.
 
@@ -262,7 +263,7 @@ def build_package(
         add_directory(f"{event_slug}/{category_dir}")
         add_directory(f"{event_slug}/{relative_dir}")
 
-        folder = archive.joinpath(*key)
+        folder = release_folder(archive, key, paths)
         if folder.is_symlink() or not folder.is_dir():
             raise ValueError(f"Challenge folder is unavailable: {folder}")
         try:
