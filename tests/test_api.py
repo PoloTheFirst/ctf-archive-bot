@@ -356,7 +356,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(body["schema"], SCHEMA_VERSION)
         self.assertEqual(body["capabilities"], ["alarms", "archives", "channels", "ingest", "manifest",
                                                  "messages", "meta", "metadata", "package", "pull",
-                                                 "sync", "tickets"])
+                                                 "sync", "thread_pulls", "tickets"])
         self.assertEqual(body["broadcast"], {"channels": [], "source": "none"})
         unauthorized = self.client.get("/api/v1/meta")
         self.assertEqual((unauthorized.status_code, unauthorized.json()["error"]),
@@ -1032,6 +1032,13 @@ class RouteTests(unittest.TestCase):
             ("GET", "/api/v1/archives/{job_id}/download"),
             ("GET", "/api/v1/channels"), ("POST", "/api/v1/channels"),
             ("DELETE", "/api/v1/channels/{event}"),
+            ("GET", "/api/v1/guilds"),
+            ("GET", "/api/v1/guilds/{guild_id}/channels"),
+            ("GET", "/api/v1/guilds/{guild_id}/members"),
+            ("GET", "/api/v1/guilds/{guild_id}/thread-pull-rules"),
+            ("PUT", "/api/v1/guilds/{guild_id}/thread-pull-rules/{channel_id}"),
+            ("DELETE", "/api/v1/guilds/{guild_id}/thread-pull-rules/{channel_id}"),
+            ("GET", "/api/v1/guilds/{guild_id}/thread-pulls"),
             ("GET", "/api/v1/broadcast/channels"), ("PUT", "/api/v1/broadcast/channels"),
             ("POST", "/api/v1/messages"),
             ("POST", "/api/v1/sync"),

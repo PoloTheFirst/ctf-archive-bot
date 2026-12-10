@@ -52,7 +52,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.thread.name = "misc - New"
         self.bot.publisher.thread = AsyncMock(return_value=self.thread)
 
-        async def publish(parent, entry):
+        async def publish(parent, entry, **kwargs):
             self.store.reserve(parent.id, entry.identifier)
             self.store.checkpoint(parent.id, entry.identifier, message=23, signature="posted")
         self.bot.publisher.publish = AsyncMock(side_effect=publish)
@@ -86,6 +86,45 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         await self.w.scan()
         destinations = [(p.id, entry.key[0]) for (p, entry), _ in self.bot.publisher.publish.await_args_list]
         self.assertEqual(sorted(destinations), [(22, "4-event"), (24, "5-later")])
+
+    async def test_watch_enabled_rule_governs_existing_thread_without_the_roster(self):
+        key = ("4-event", "misc", "New")
+        self.store.reserve(22, challenge_id(key))
+        self.store.checkpoint(22, challenge_id(key), message=23, signature="posted")
+        self.store.save_thread_pull_rule(1, 22, True, True, [8])
+        (self.folder / "README.md").write_text("Sample task")
+        self.thread.guild, self.thread.parent_id = self.parent.guild, 22
+        self.thread.fetch_members = AsyncMock(return_value=[self.members[0]])
+        self.parent.guild.get_member = lambda ident: next(m for m in self.members if m.id == ident)
+        roster = []
+
+        async def members(**kwargs):
+            roster.append(True)
+            for member in self.members:
+                yield member
+
+        self.parent.guild.fetch_members = members
+        await self.w.scan()
+        await self.w.scan()
+        self.assertEqual(roster, [])
+        self.thread.add_user.assert_awaited_once()
+        self.assertEqual(self.thread.add_user.await_args.args[0].id, 8)
+
+    async def test_watch_enabled_rule_does_not_repeat_creation_enrollment(self):
+        self.store.save_thread_pull_rule(1, 22, True, True, [8])
+        (self.folder / "README.md").write_text("Sample task")
+        self.thread.guild, self.thread.parent_id = self.parent.guild, 22
+        self.parent.guild.fetch_members = AsyncMock()
+
+        async def publish(parent, entry, enrollment=None):
+            self.store.reserve(parent.id, entry.identifier)
+            self.store.checkpoint(parent.id, entry.identifier, message=23, signature="posted")
+            enrollment.append((1, 0, []))
+        self.bot.publisher.publish = AsyncMock(side_effect=publish)
+        await self.w.scan()
+        await self.w.scan()
+        self.thread.add_user.assert_not_awaited()
+        self.parent.guild.fetch_members.assert_not_called()
 
     async def test_crawler_release_uploads_and_retries_without_duplicate_files(self):
         # Pack, then README is the crawler's actual commit order.

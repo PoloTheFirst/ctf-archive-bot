@@ -129,6 +129,23 @@ class ChannelConfig(Payload):
         return value
 
 
+class ThreadPullRuleConfig(Payload):
+    """A per-channel auto-pull rule; omitted fields keep their stored value."""
+
+    enabled: bool | None = None
+    include_invoker: bool | None = None
+    member_ids: list[int] | None = Field(default=None, max_length=1000)
+
+    @field_validator("member_ids")
+    @classmethod
+    def _member_ids(cls, value):
+        if value is None:
+            return None
+        if any(not isinstance(item, int) or item <= 0 for item in value):
+            raise ValueError("member ids must be positive integers")
+        return list(dict.fromkeys(value))
+
+
 class BroadcastChannels(Payload):
     """The effective broadcast allow-list; an empty list disables sending."""
 

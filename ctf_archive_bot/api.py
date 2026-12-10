@@ -17,6 +17,7 @@ import sqlite3
 import tarfile
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -30,7 +31,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .archive import atomic_write, children, component, events
 from .alarms import end_alarm
 from .contracts import (AlarmConfig, AlarmUpdate, BroadcastChannels, ChannelConfig, DownloadConfig,
-                        MessageConfig, Payload, PullConfig)
+                        MessageConfig, Payload, PullConfig, ThreadPullRuleConfig)
 from .migrations import SCHEMA_VERSION
 from .pull import PullPlan, eta_seconds
 from .version import API_VERSION, VERSION_CODE, __version__
@@ -48,9 +49,11 @@ CHANNEL_TOPIC = "ctf-archive/competition/"
 BINDABLE_TYPES = {"text", "news", "announcement", "forum"}
 BROADCAST_TYPES = {"text", "news", "announcement"}
 CAPABILITIES = ("alarms", "archives", "channels", "ingest", "manifest", "messages", "meta",
-                "metadata", "package", "pull", "sync", "tickets")
+                "metadata", "package", "pull", "sync", "thread_pulls", "tickets")
 BROADCAST_LIMIT = 10
 BROADCAST_WINDOW = 60
+MEMBER_TTL = 300
+MEMBER_TIMEOUT = 20
 MASS_MENTIONS = ("@everyone", "@here")
 
 
@@ -101,6 +104,15 @@ def _validation_detail(exc):
         message = str(error.get("msg", "invalid value"))
         parts.append(f"{where}: {message}" if where else message)
     return "; ".join(parts) or "Invalid request"
+
+
+def _iso(stamp):
+    return datetime.fromtimestamp(int(stamp), tz=timezone.utc).isoformat()
+
+
+def _asset_url(asset):
+    url = getattr(asset, "url", None)
+    return url if isinstance(url, str) and url else None
 
 
 def _json_list(raw):
@@ -516,6 +528,82 @@ def create_app(bot):
             raise _fail(503, "guild_unavailable", "the bot is not connected to a server")
         return guilds[0]
 
+    member_cache = app.state.member_cache = {}
+
+    def guild_by_id(raw):
+        try:
+            wanted = int(raw)
+        except (TypeError, ValueError):
+            wanted = None
+        for guild in getattr(bot, "guilds", None) or []:
+            if int(getattr(guild, "id", 0) or 0) == wanted:
+                return guild
+        raise _fail(404, "guild_not_found", "the bot is not connected to that server")
+
+    def channel_by_id(guild, raw):
+        try:
+            wanted = int(raw)
+        except (TypeError, ValueError):
+            wanted = None
+        channel = _guild_channels(guild).get(wanted)
+        if channel is None:
+            raise _fail(404, "channel_not_found", "the guild has no channel with that id")
+        return channel
+
+    def thread_capable(channel):
+        return _type_name(getattr(channel, "type", "")) in BINDABLE_TYPES
+
+    def rule_view(rule):
+        return {"guild_id": str(rule.guild), "channel_id": str(rule.channel),
+                "enabled": bool(rule.enabled), "include_invoker": bool(rule.include_invoker),
+                "member_ids": [str(item) for item in _json_list(rule.member_ids)],
+                "updated_at": _iso(rule.updated_at)}
+
+    async def member_rows(guild, refresh=False):
+        key = int(guild.id)
+        cached = member_cache.get(key)
+        if cached and not refresh and time.time() - cached[0] < MEMBER_TTL:
+            return cached[1]
+
+        async def roster():
+            return [member async for member in guild.fetch_members(limit=None)]
+
+        hint = ("enable the Server Members Intent (GUILD_MEMBERS) for the bot in the "
+                "Discord Developer Portal and invite it again")
+        try:
+            members = await asyncio.wait_for(roster(), timeout=MEMBER_TIMEOUT)
+        except asyncio.TimeoutError:
+            raise _fail(503, "guild_members_unavailable",
+                        "Discord did not return the member list in time") from None
+        except discord.PrivilegedIntentsRequired:
+            raise _fail(503, "guild_members_intent_missing", hint) from None
+        except discord.Forbidden:
+            raise _fail(503, "guild_members_intent_missing", hint) from None
+        except discord.ClientException:
+            raise _fail(503, "guild_members_intent_missing", hint) from None
+        except discord.HTTPException as exc:
+            raise _fail(503, "guild_members_unavailable",
+                        f"Discord refused the member list: {str(exc)[:200]}") from None
+        expected = int(getattr(guild, "member_count", 0) or 0)
+        if expected and len(members) < expected:
+            raise _fail(503, "guild_members_incomplete",
+                        f"Discord returned {len(members)} of {expected} members; try again")
+        rows = []
+        for member in members:
+            if getattr(member, "bot", False):
+                continue
+            roles = [str(getattr(role, "name", "")) for role in getattr(member, "roles", None) or []
+                     if str(getattr(role, "name", "")) != "@everyone"]
+            rows.append({"id": str(member.id),
+                         "username": str(getattr(member, "name", "")),
+                         "display_name": str(getattr(member, "display_name", None)
+                                             or getattr(member, "name", "")),
+                         "avatar_url": _asset_url(getattr(member, "display_avatar", None)),
+                         "roles": roles})
+        rows.sort(key=lambda row: (row["display_name"].casefold(), row["username"].casefold()))
+        member_cache[key] = (time.time(), rows)
+        return rows
+
     async def download_auth(request: Request):
         ticket = request.query_params.get("ticket", "").strip()
         if ticket:
@@ -737,6 +825,94 @@ def create_app(bot):
             raise _fail(404, "channel_not_bound", "no channel is bound to that event")
         bot.store.unbind(guild.id, event)
         return {"event": event, "unbound": True}
+
+    @api.get("/guilds")
+    async def list_guilds():
+        guilds = list(getattr(bot, "guilds", None) or [])
+        if not guilds:
+            raise _fail(503, "guild_unavailable", "the bot is not connected to a server")
+        rows = [{"id": str(guild.id), "name": str(getattr(guild, "name", "")),
+                 "icon_url": _asset_url(getattr(guild, "icon", None))} for guild in guilds]
+        rows.sort(key=lambda row: row["name"].casefold())
+        return {"guilds": rows}
+
+    @api.get("/guilds/{guild_id}/channels")
+    async def list_guild_channels(guild_id: str):
+        guild = guild_by_id(guild_id)
+        catalogue = _guild_channels(guild)
+        categories = getattr(guild, "categories", None)
+        if not isinstance(categories, list):
+            categories = [channel for channel in catalogue.values()
+                          if _type_name(getattr(channel, "type", "")) == "category"]
+        categories = {int(channel.id): channel for channel in categories
+                      if getattr(channel, "id", None) is not None}
+        rows = []
+        for channel in catalogue.values():
+            if not thread_capable(channel):
+                continue
+            position = int(getattr(channel, "position", 0) or 0)
+            parent_id = getattr(channel, "category_id", None)
+            parent = getattr(channel, "category", None) or (
+                categories.get(int(parent_id)) if parent_id else None)
+            rows.append(((int(getattr(parent, "position", 0) or 0) if parent else 0), position,
+                         str(getattr(channel, "name", "")).casefold(),
+                         {"id": str(channel.id), "name": str(getattr(channel, "name", "")),
+                          "type": _type_name(getattr(channel, "type", "")),
+                          "parent_id": str(parent_id) if parent_id else None,
+                          "parent_name": str(getattr(parent, "name", "")) if parent else None,
+                          "position": position}))
+        rows.sort(key=lambda row: row[:3])
+        return {"channels": [row[3] for row in rows]}
+
+    @api.get("/guilds/{guild_id}/members")
+    async def list_guild_members(guild_id: str, refresh: bool = False):
+        guild = guild_by_id(guild_id)
+        return {"members": await member_rows(guild, refresh)}
+
+    @api.get("/guilds/{guild_id}/thread-pull-rules")
+    async def list_thread_pull_rules(guild_id: str):
+        guild = guild_by_id(guild_id)
+        return {"rules": [rule_view(rule) for rule in bot.store.thread_pull_rules(int(guild.id))]}
+
+    @api.put("/guilds/{guild_id}/thread-pull-rules/{channel_id}")
+    async def save_thread_pull_rule(guild_id: str, channel_id: str, config: ThreadPullRuleConfig):
+        guild = guild_by_id(guild_id)
+        channel = channel_by_id(guild, channel_id)
+        if not thread_capable(channel):
+            raise _fail(409, "channel_wrong_type", "auto-pull works in text, announcement or forum channels")
+        fields = {name: value for name, value in config.model_dump(exclude_unset=True).items()
+                  if value is not None}
+        if not fields:
+            raise _fail(400, "empty_update", "provide enabled, include_invoker or member_ids")
+        stored = bot.store.thread_pull_rule(int(guild.id), int(channel.id))
+        enabled = fields.get("enabled", bool(stored.enabled) if stored else False)
+        include_invoker = fields.get("include_invoker", bool(stored.include_invoker) if stored else True)
+        member_ids = fields.get("member_ids", _json_list(stored.member_ids) if stored else [])
+        rule = bot.store.save_thread_pull_rule(int(guild.id), int(channel.id), enabled,
+                                               include_invoker, member_ids)
+        bot.store.audit(0, "thread_pull.rule", f"channel:{channel.id}",
+                        json.dumps({"enabled": bool(enabled), "include_invoker": bool(include_invoker),
+                                    "member_ids": [int(item) for item in member_ids]}))
+        return {"rule": rule_view(rule)}
+
+    @api.delete("/guilds/{guild_id}/thread-pull-rules/{channel_id}")
+    async def delete_thread_pull_rule(guild_id: str, channel_id: str):
+        guild = guild_by_id(guild_id)
+        channel = channel_by_id(guild, channel_id)
+        bot.store.delete_thread_pull_rule(int(guild.id), int(channel.id))
+        bot.store.audit(0, "thread_pull.clear", f"channel:{channel.id}", "")
+        return {"deleted": True}
+
+    @api.get("/guilds/{guild_id}/thread-pulls")
+    async def list_thread_pulls(guild_id: str, limit: int = 20):
+        guild = guild_by_id(guild_id)
+        limit = max(1, min(limit, 200))
+        return {"pulls": [{"guild_id": str(event.guild), "channel_id": str(event.channel),
+                           "thread_id": str(event.thread), "added_count": event.added,
+                           "skipped_count": event.skipped,
+                           "failed_members": [str(item) for item in _json_list(event.failed)],
+                           "timestamp": _iso(event.created_at)}
+                          for event in bot.store.recent_thread_pulls(int(guild.id), limit)]}
 
     @api.get("/broadcast/channels")
     async def get_broadcast_channels():

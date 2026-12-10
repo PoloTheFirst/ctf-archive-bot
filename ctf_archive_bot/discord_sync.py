@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import io
 import json
+import logging
 import re
 from dataclasses import asdict
 from urllib.parse import unquote
@@ -12,6 +13,7 @@ from .archive import MEDIA, has_challenge_folder
 from .state import STATES
 
 CHANNEL_TYPES = (discord.TextChannel, discord.ForumChannel)
+log = logging.getLogger(__name__)
 
 
 def marked_status(name):
@@ -101,6 +103,88 @@ async def enroll_members(thread, eligible, *, current=lambda: True):
     return added, failed
 
 
+def _systemic_failure(exc):
+    """A 401/429 or a bot-permission 403 would fail every remaining add the same way."""
+    if not isinstance(exc, discord.HTTPException):
+        return False
+    if exc.status in {401, 429}:
+        return True
+    return exc.status == 403 and getattr(exc, "code", 0) in {0, 50013}
+
+
+def active_auto_pull_rule(store, guild_id, channel_id):
+    """The enabled rule governing a channel, or None when default enrollment applies."""
+    try:
+        rule = store.thread_pull_rule(int(guild_id), int(channel_id))
+    except (TypeError, ValueError):
+        return None
+    return rule if rule is not None and rule.enabled else None
+
+
+async def pull_selected_members(store, thread, *, invoker=None):
+    """Add a channel's selected members to a thread; never fails the caller."""
+    guild = getattr(thread, "guild", None)
+    parent_id = getattr(thread, "parent_id", None)
+    try:
+        if guild is None or parent_id is None:
+            return None
+        rule = store.thread_pull_rule(int(guild.id), int(parent_id))
+        if rule is None or not rule.enabled:
+            return None
+        targets = [int(item) for item in json.loads(rule.member_ids or "[]")]
+        if rule.include_invoker and invoker:
+            targets.append(int(invoker))
+        targets = list(dict.fromkeys(targets))
+        if not targets:
+            return None
+        added, skipped, failed, stopped = 0, 0, [], None
+        try:
+            joined = {member.id for member in await thread.fetch_members()}
+        except (discord.HTTPException, discord.ClientException) as exc:
+            log.warning("Cannot read the members of thread %s: %s", thread.id, exc)
+            store.record_thread_pull(int(guild.id), int(parent_id), int(thread.id), 0, 0, targets)
+            return None
+        for index, member_id in enumerate(targets):
+            if member_id in joined:
+                skipped += 1
+                continue
+            member = guild.get_member(member_id)
+            if member is None:
+                try:
+                    member = await guild.fetch_member(member_id)
+                except discord.HTTPException as exc:
+                    if _systemic_failure(exc):
+                        stopped = exc
+                        failed.extend(targets[index:])
+                        break
+                    member = None
+            if member is None or getattr(member, "bot", False):
+                failed.append(member_id)
+                continue
+            try:
+                await thread.add_user(member)
+                added += 1
+            except discord.HTTPException as exc:
+                if _systemic_failure(exc):
+                    stopped = exc
+                    failed.extend(targets[index:])
+                    break
+                log.warning("Cannot add member %s to thread %s: %s", member_id, thread.id, exc)
+                failed.append(member_id)
+        if stopped is not None:
+            log.warning("Auto-pull for thread %s stopped at %s/%s targets: %s",
+                        thread.id, added, len(targets), stopped)
+        store.record_thread_pull(int(guild.id), int(parent_id), int(thread.id), added, skipped, failed)
+        if failed:
+            log.warning("Thread %s auto-pull added=%s skipped=%s failed=%s",
+                        thread.id, added, skipped, failed)
+        return added, skipped, failed
+    except Exception:
+        log.exception("Auto-pull for thread %s failed; the thread is kept",
+                      getattr(thread, "id", "?"))
+        return None
+
+
 class Publisher:
     def __init__(self, client, store, repo, archive, current, runtime=None):
         self.client, self.store = client, store
@@ -153,7 +237,13 @@ class Publisher:
                     return thread.id
         return None
 
-    async def thread(self, parent, message_id, entry, status):
+    async def apply_rule(self, thread, *, invoker=None, enrollment=None):
+        result = await pull_selected_members(self.store, thread, invoker=invoker)
+        if enrollment is not None:
+            enrollment.append(result)
+        return result
+
+    async def thread(self, parent, message_id, entry, status, *, invoker=None, auto_pull=True, enrollment=None):
         try:
             thread = await self.client.fetch_channel(message_id)
         except discord.NotFound:
@@ -163,15 +253,17 @@ class Publisher:
             if not has_challenge_folder(self.archive, entry.key):
                 raise ValueError("Challenge folder moved before thread creation")
             thread = await msg.create_thread(name=title(entry, status))
+            if auto_pull:
+                await self.apply_rule(thread, invoker=invoker, enrollment=enrollment)
         if not isinstance(thread, discord.Thread) or thread.parent_id != parent.id:
             raise ValueError("Stored challenge thread belongs to another channel")
         return thread
 
-    async def apply_status(self, parent, entry, status):
+    async def apply_status(self, parent, entry, status, *, invoker=None):
         async with self.status_lock:
-            return await self.apply_status_locked(parent, entry, status)
+            return await self.apply_status_locked(parent, entry, status, invoker=invoker)
 
-    async def apply_status_locked(self, parent, entry, status):
+    async def apply_status_locked(self, parent, entry, status, *, invoker=None):
         ident = entry.identifier
         if True:
             if not has_challenge_folder(self.archive, entry.key):
@@ -180,7 +272,7 @@ class Publisher:
             if not card or not card.message:
                 raise ValueError("Run /ctf refresh to publish this challenge first")
             self.store.checkpoint(parent.id, ident, status=status)
-            thread = await self.thread(parent, card.message, entry, status)
+            thread = await self.thread(parent, card.message, entry, status, invoker=invoker)
             wanted = title(entry, status)
             closed = status != "unfinished"
             if thread.name != wanted or thread.archived != closed or thread.locked:
@@ -190,7 +282,7 @@ class Publisher:
             self.store.checkpoint(parent.id, ident, applied=status)
         return thread.jump_url
 
-    async def publish(self, parent, entry):
+    async def publish(self, parent, entry, *, invoker=None, auto_pull=True, enrollment=None):
         if not has_challenge_folder(self.archive, entry.key):
             raise ValueError("Challenge folder has moved or disappeared")
         ident = entry.identifier
@@ -220,6 +312,8 @@ class Publisher:
                         post = await parent.create_thread(name=title(entry, card.status), embed=embed,
                                                           files=files)
                         message_id = post.thread.id
+                        if auto_pull:
+                            await self.apply_rule(post.thread, invoker=invoker, enrollment=enrollment)
                     else:
                         msg = await parent.send(embed=embed, files=files)
                         message_id = msg.id
@@ -229,7 +323,8 @@ class Publisher:
                     channel = parent
                     was_archived = False
                     if isinstance(parent, discord.ForumChannel):
-                        channel = await self.thread(parent, message_id, entry, card.status)
+                        channel = await self.thread(parent, message_id, entry, card.status, invoker=invoker,
+                                                    auto_pull=auto_pull, enrollment=enrollment)
                         was_archived = channel.archived
                         if was_archived:
                             await channel.edit(archived=False)
@@ -239,7 +334,8 @@ class Publisher:
                     finally:
                         if was_archived:
                             await channel.edit(archived=True)
-                await self.thread(parent, message_id, entry, card.status)
+                await self.thread(parent, message_id, entry, card.status, invoker=invoker,
+                                  auto_pull=auto_pull, enrollment=enrollment)
                 self.store.checkpoint(parent.id, ident, signature=signature)
             finally:
                 for file in files:
