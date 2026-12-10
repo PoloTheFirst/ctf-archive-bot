@@ -1,7 +1,7 @@
 # Antigravity Workspace Rule Adapter (.agent/rules/atelier-standards.md)
 
-<!-- ATELIER-COCKPIT:BEGIN adapter=antigravity-workspace hash=520593908e65fcd9d1706a4b2f724fba32971b9eaa53ae6a4f406807ed39ebb5 -->
-- **Layer 1 SSOT:** `~/.local/share/atelier-cockpit/governance/UNIVERSAL_AGENT_RULES.md` (`sha256=520593908e65fcd9d1706a4b2f724fba32971b9eaa53ae6a4f406807ed39ebb5`).
+<!-- ATELIER-COCKPIT:BEGIN adapter=antigravity-workspace hash=cdafa985db9e0e23631207099d265cab112ae54978cc859c9353546392b1e2ee -->
+- **Layer 1 SSOT:** `~/.local/share/atelier-cockpit/governance/UNIVERSAL_AGENT_RULES.md` (`sha256=cdafa985db9e0e23631207099d265cab112ae54978cc859c9353546392b1e2ee`).
 - **Rule Budget:** Keep this rule file strictly `< 12,000` characters; load `governance/reference/` only on demand.
 - **Alarm Gate:** Halt immediately if `model_mismatch_alarm.severity == "CRITICAL_ALARM"` and `override_confirmed != true`.
 - **Workflows:** Use `.agent/workflows/atelier-plan.md`, `atelier-audit.md`, and `atelier-release.md`.

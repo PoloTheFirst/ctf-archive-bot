@@ -40,8 +40,10 @@ def main():
             print(f"Git comparison · {r.device_only} device only, {r.from_remote} upstream only, "
                   f"{r.different} different. Catalog pushed: {r.github_changed}.")
         return
-    token = config.get("DISCORD_BOT_TOKEN")
-    current = config.get("CTF_CURRENT_COMPETITION")
+    token, current = (
+        config.get("DISCORD_BOT_TOKEN"),
+        config.get("CTF_CURRENT_COMPETITION"),
+    )
     ident = config.get("DISCORD_COMPETITION_CHANNEL_ID", "")
     if not token or not current or not ident.isdecimal():
         parser.error("set DISCORD_BOT_TOKEN, DISCORD_COMPETITION_CHANNEL_ID and CTF_CURRENT_COMPETITION in .env")
