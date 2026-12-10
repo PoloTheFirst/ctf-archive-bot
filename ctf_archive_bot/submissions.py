@@ -120,7 +120,7 @@ class Submissions:
                              "A manager can run /ctf flag revert first.") from None
         bot.store.audit(interaction.user.id, "flag.confirm", marker(entry), f"submission={ident}")
         async with bot.work:
-            link = await bot.publisher.apply_status(parent, entry, target)
+            link = await bot.publisher.apply_status(parent, entry, target, invoker=interaction.user.id)
         await self.announce(interaction, entry, parent, target, digest, note, flag)
         return link
 
@@ -174,7 +174,8 @@ class Submissions:
             return
         self.bot.store.audit(interaction.user.id, "flag.revert", marker(entry), clean_text(reason, 300))
         async with self.bot.work:
-            link = await self.bot.publisher.apply_status(parent, entry, "unfinished")
+            link = await self.bot.publisher.apply_status(parent, entry, "unfinished",
+                                                         invoker=interaction.user.id)
         await interaction.response.send_message(f"Reverted. [Open the thread]({link})", ephemeral=True)
 
     async def stage_writeup(self, interaction, entry, parent, body, link, visibility, files):

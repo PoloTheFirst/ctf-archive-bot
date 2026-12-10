@@ -101,12 +101,16 @@ class PullTests(unittest.IsolatedAsyncioTestCase):
         self.bot.fetch_channel = AsyncMock(return_value=thread)
         entry = self.entries[("4-example", "misc", "a")]
 
-        async def publish(parent, challenge):
+        seen = {}
+
+        async def publish(parent, challenge, **kwargs):
+            seen.update(kwargs)
             self.store.reserve(parent.id, challenge.identifier)
             self.store.checkpoint(parent.id, challenge.identifier, message=99)
             return "posted"
 
         self.bot.publisher = SimpleNamespace(current="4-example", publish=publish)
+        self.store.save_thread_pull_rule(1, 2, True, True, [7])
         plan = self.plan(entries=[{"parent": 2, "key": list(entry.key), "identifier": entry.identifier}])
         job_id = await queue.enqueue(plan, 7)
         with patch("ctf_archive_bot.pull.enroll_members", AsyncMock(return_value=(1, 0))) as enroll:
@@ -114,4 +118,5 @@ class PullTests(unittest.IsolatedAsyncioTestCase):
         job = self.store.job(job_id)
         self.assertEqual((job.state, job.progress, job.total), ("done", 1, 1))
         enroll.assert_awaited_once()
+        self.assertIs(seen["auto_pull"], False)
         self.assertIn("1 added", self.channel.send.await_args.args[0])

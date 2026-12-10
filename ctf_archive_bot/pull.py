@@ -112,6 +112,7 @@ class PullQueue:
         if not eligible:
             raise ValueError("None of the selected members can be resolved any more")
         await self.headroom(guild, {entry["parent"] for entry in plan.entries})
+        actor = store.job(job_id).requested_by
         added = failed = done = 0
         for entry in plan.entries:
             parent = guild.get_channel(entry["parent"]) or await self.bot.fetch_channel(entry["parent"])
@@ -120,7 +121,7 @@ class PullQueue:
             if challenge is None:
                 failed += 1
                 continue
-            thread = await self.thread_for(parent, challenge)
+            thread = await self.thread_for(parent, challenge, invoker=actor)
             try:
                 joined, errors = await enroll_members(
                     thread, [m for m in eligible if parent.permissions_for(m).view_channel],
@@ -136,13 +137,13 @@ class PullQueue:
                          artifact=f"members={added} errors={failed}")
         await self.announce(plan, job_id, len(eligible), added, failed)
 
-    async def thread_for(self, parent, challenge):
+    async def thread_for(self, parent, challenge, *, invoker=None):
         card = self.bot.store.card(parent.id, challenge.identifier)
         if card and card.message:
             thread = await self.bot.fetch_channel(card.message)
             if isinstance(thread, discord.Thread) and thread.parent_id == parent.id:
                 return thread
-        await self.bot.publisher.publish(parent, challenge)
+        await self.bot.publisher.publish(parent, challenge, invoker=invoker, auto_pull=False)
         card = self.bot.store.card(parent.id, challenge.identifier)
         if card is None or card.message is None:
             raise ValueError("A challenge thread could not be created")

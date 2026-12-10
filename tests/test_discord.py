@@ -67,6 +67,17 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         self.msg.create_thread.assert_awaited_once_with(name="misc - example")
         self.assertEqual(self.store.card(21, self.entry.identifier).message, 23)
 
+    async def test_explicit_publication_skips_the_channel_rule(self):
+        self.store.save_thread_pull_rule(22, 21, True, True, [7])
+        missing = discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "not found")
+        self.client.fetch_channel.side_effect = [missing, self.thread]
+        self.parent.fetch_message.return_value = self.msg
+        self.msg.create_thread = AsyncMock(return_value=self.thread)
+        self.thread.fetch_members = AsyncMock()
+        await self.p.publish(self.parent, self.entry, auto_pull=False)
+        self.thread.fetch_members.assert_not_awaited()
+        self.assertEqual(self.store.recent_thread_pulls(22), [])
+
     async def test_resume_after_ambiguous_send(self):
         self.store.reserve(21, self.entry.identifier)
         self.msg.author.id = 42
@@ -93,6 +104,23 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             await self.p.publish(forum, changed)
         self.assertTrue(self.thread.edit.await_args.kwargs["archived"])
         self.assertEqual(self.store.card(21, self.entry.identifier).status, "solved")
+
+    async def test_shared_create_and_apply_rule_uses_the_saved_rule(self):
+        forum = MagicMock(spec=discord.ForumChannel)
+        forum.id, forum.guild = 21, self.parent.guild
+        forum.create_thread.return_value = SimpleNamespace(thread=self.thread)
+        self.store.save_thread_pull_rule(22, 21, True, False, [7])
+        self.parent.guild.get_member = MagicMock(return_value=SimpleNamespace(id=7, bot=False))
+        self.thread.guild = self.parent.guild
+        self.thread.fetch_members = AsyncMock(return_value=[])
+
+        created = await self.p.create_and_apply_rule(forum, "probe", embed=discord.Embed())
+
+        self.assertIs(created, self.thread)
+        forum.create_thread.assert_awaited_once()
+        self.thread.add_user.assert_awaited_once()
+        event = self.store.recent_thread_pulls(22)[0]
+        self.assertEqual((event.added, event.skipped, event.failed), (1, 0, "[]"))
 
     async def test_enrollment_backfills_and_preserves_archived_threads(self):
         members = [SimpleNamespace(id=i) for i in range(3)]
@@ -145,6 +173,111 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             await Bot.refresh(bot, interaction)
         bot.fetch_channel.assert_awaited_once_with(23)
         self.thread.add_user.assert_awaited_once()
+
+    def refresh_harness(self):
+        bot = MagicMock(work=asyncio.Lock(), store=self.store, archive=self.p.archive, first_number=0, remote="")
+        bot.get_channel.return_value = self.parent
+        bot.publisher.parent = AsyncMock(return_value=self.parent)
+        bot.publisher.publish = AsyncMock(return_value="unchanged")
+        bot.fetch_channel = AsyncMock(return_value=self.thread)
+        interaction = MagicMock(guild_id=22)
+        interaction.user.id = 99
+        interaction.response.defer = AsyncMock()
+        interaction.edit_original_response = AsyncMock()
+        interaction.is_expired.return_value = False
+        return bot, interaction
+
+    def unfinished_card(self):
+        self.store.reserve(21, self.entry.identifier)
+        self.store.checkpoint(21, self.entry.identifier, message=23, status="unfinished", applied="unfinished")
+
+    async def test_refresh_uses_an_enabled_rule_instead_of_the_roster(self):
+        self.store.save_thread_pull_rule(22, 21, True, False, [7])
+        self.unfinished_card()
+        bot, interaction = self.refresh_harness()
+        entries = {self.entry.key: self.entry}
+        result = SimpleNamespace(entries=entries, device=entries, added=0, changed=0)
+        self.parent.guild.fetch_members = AsyncMock()
+        self.thread.guild = self.parent.guild
+        self.thread.fetch_members = AsyncMock(return_value=[])
+        self.parent.guild.get_member = lambda ident: SimpleNamespace(id=ident, bot=False)
+        self.thread.add_user = AsyncMock()
+        with patch("ctf_archive_bot.bot.reconcile", return_value=result):
+            await Bot.refresh(bot, interaction)
+        self.parent.guild.fetch_members.assert_not_called()
+        self.thread.add_user.assert_awaited_once()
+        self.assertEqual(self.thread.add_user.await_args.args[0].id, 7)
+
+    async def test_refresh_empty_rule_adds_only_the_invoker(self):
+        self.store.save_thread_pull_rule(22, 21, True, True, [])
+        self.unfinished_card()
+        bot, interaction = self.refresh_harness()
+        entries = {self.entry.key: self.entry}
+        result = SimpleNamespace(entries=entries, device=entries, added=0, changed=0)
+        self.parent.guild.fetch_members = AsyncMock()
+        self.thread.guild = self.parent.guild
+        self.thread.fetch_members = AsyncMock(return_value=[])
+        self.parent.guild.get_member = lambda ident: SimpleNamespace(id=ident, bot=False)
+        self.thread.add_user = AsyncMock()
+        with patch("ctf_archive_bot.bot.reconcile", return_value=result):
+            await Bot.refresh(bot, interaction)
+        self.parent.guild.fetch_members.assert_not_called()
+        self.thread.add_user.assert_awaited_once()
+        self.assertEqual(self.thread.add_user.await_args.args[0].id, 99)
+
+    async def test_refresh_keeps_the_roster_when_the_rule_is_disabled(self):
+        self.store.save_thread_pull_rule(22, 21, False, True, [7])
+        self.unfinished_card()
+        bot, interaction = self.refresh_harness()
+        entries = {self.entry.key: self.entry}
+        result = SimpleNamespace(entries=entries, device=entries, added=0, changed=0)
+
+        async def roster(**kwargs):
+            yield SimpleNamespace(id=1)
+
+        self.parent.guild.fetch_members = MagicMock(side_effect=roster)
+        self.parent.permissions_for.return_value = SimpleNamespace(view_channel=True)
+        self.thread.fetch_members = AsyncMock(return_value=[])
+        self.thread.add_user = AsyncMock()
+        with patch("ctf_archive_bot.bot.reconcile", return_value=result):
+            await Bot.refresh(bot, interaction)
+        self.parent.guild.fetch_members.assert_called_once()
+        self.thread.add_user.assert_awaited_once()
+        self.assertEqual(self.thread.add_user.await_args.args[0].id, 1)
+
+    async def test_refresh_repaired_thread_enrolls_once_and_counts_it(self):
+        self.store.save_thread_pull_rule(22, 21, True, False, [7])
+        self.unfinished_card()
+        bot = MagicMock(work=asyncio.Lock(), store=self.store, archive=self.p.archive, first_number=0, remote="")
+        bot.get_channel.return_value = self.parent
+        bot.publisher = self.p
+        bot.fetch_channel = AsyncMock(return_value=self.thread)
+        self.p.parent = AsyncMock(return_value=self.parent)
+        missing = discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "not found")
+        self.client.fetch_channel.side_effect = [missing, self.thread]
+        self.parent.fetch_message.return_value = self.msg
+        self.msg.create_thread = AsyncMock(return_value=self.thread)
+        self.parent.get_partial_message.return_value = MagicMock(edit=AsyncMock())
+        self.thread.guild = self.parent.guild
+        self.thread.fetch_members = AsyncMock(return_value=[])
+        self.parent.guild.get_member = lambda ident: SimpleNamespace(id=ident, bot=False)
+        self.thread.add_user = AsyncMock()
+        interaction = MagicMock(guild_id=22)
+        interaction.user.id = 99
+        interaction.response.defer = AsyncMock()
+        interaction.edit_original_response = AsyncMock()
+        interaction.is_expired.return_value = False
+        entries = {self.entry.key: self.entry}
+        result = SimpleNamespace(entries=entries, device=entries, added=0, changed=0)
+        with patch("ctf_archive_bot.bot.reconcile", return_value=result):
+            await Bot.refresh(bot, interaction)
+        self.client.fetch_channel.assert_awaited_once_with(23)
+        bot.fetch_channel.assert_awaited_once_with(23)
+        self.thread.add_user.assert_awaited_once()
+        self.assertEqual(self.thread.add_user.await_args.args[0].id, 7)
+        self.assertEqual(len(self.store.recent_thread_pulls(22)), 1)
+        content = interaction.edit_original_response.await_args_list[-1].kwargs["content"]
+        self.assertIn("Membership · 1 added, 0 failed.", content)
 
     async def test_per_competition_binding_and_channel_creation(self):
         self.assertEqual(await self.p.parent(self.parent, "4-current", {}), self.parent)

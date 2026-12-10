@@ -1,5 +1,5 @@
 """Append-only schema migrations keyed by PRAGMA user_version."""
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 MIGRATIONS = (
     (1, """
@@ -109,6 +109,28 @@ MIGRATIONS = (
     """),
     (4, """
         CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    """),
+    (5, """
+        CREATE TABLE IF NOT EXISTS thread_pull_rules (
+            guild INTEGER NOT NULL,
+            channel INTEGER NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 0,
+            include_invoker INTEGER NOT NULL DEFAULT 1,
+            member_ids TEXT NOT NULL DEFAULT '[]',
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (guild, channel)
+        );
+        CREATE TABLE IF NOT EXISTS thread_pull_events (
+            id INTEGER PRIMARY KEY,
+            guild INTEGER NOT NULL,
+            channel INTEGER NOT NULL,
+            thread INTEGER NOT NULL,
+            added INTEGER NOT NULL DEFAULT 0,
+            skipped INTEGER NOT NULL DEFAULT 0,
+            failed TEXT NOT NULL DEFAULT '[]',
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS thread_pull_events_guild ON thread_pull_events(guild, id);
     """),
 )
 

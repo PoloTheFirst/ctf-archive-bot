@@ -9,7 +9,9 @@ import binascii
 import collections
 import hashlib
 import hmac
+import io
 import json
+import logging
 import re
 import secrets
 import shutil
@@ -17,26 +19,32 @@ import sqlite3
 import tarfile
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
 import discord
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import Field, ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .archive import atomic_write, children, component, events
+from .archive import Handout, atomic_write, challenge_id, children, component, events
 from .alarms import end_alarm
-from .contracts import (AlarmConfig, AlarmUpdate, BroadcastChannels, ChannelConfig, DownloadConfig,
-                        MessageConfig, Payload, PullConfig)
+from .contracts import (AlarmConfig, AlarmUpdate, BroadcastChannels, ChallengeThreadConfig,
+                        ChannelConfig, DownloadConfig, MAX_ATTACHMENT_BYTES, MAX_CHALLENGE_BODY_BYTES,
+                        MAX_README_BYTES, MessageConfig, Payload, PullConfig,
+                        ThreadMembersConfig, ThreadPullRuleConfig)
+from .discord_sync import (active_auto_pull_rule, challenge_card, create_public_thread,
+                           enroll_thread_members, thread_title)
 from .migrations import SCHEMA_VERSION
 from .pull import PullPlan, eta_seconds
 from .version import API_VERSION, VERSION_CODE, __version__
 
 DEFAULT_CODES = {400: "bad_request", 403: "forbidden", 404: "not_found", 405: "method_not_allowed",
-                 409: "conflict", 422: "invalid_request", 500: "internal_error",
+                 409: "conflict", 411: "length_required", 413: "request_too_large",
+                 422: "invalid_request", 500: "internal_error",
                  502: "bad_gateway", 503: "unavailable"}
 
 BOT_UNIT = "ctf-archive-bot.service"
@@ -47,10 +55,17 @@ CHANNEL_NAME_CAP = 90
 CHANNEL_TOPIC = "ctf-archive/competition/"
 BINDABLE_TYPES = {"text", "news", "announcement", "forum"}
 BROADCAST_TYPES = {"text", "news", "announcement"}
+CHALLENGE_TYPES = {"text", "news", "announcement"}
+CHALLENGE_PATH = re.compile(r"/guilds/[^/]+/channels/[^/]+/challenge-threads/?$")
+DEFAULT_FILE_LIMIT = 10 * 1024 * 1024
+STARTER_FILE_CAP = 10
+log = logging.getLogger(__name__)
 CAPABILITIES = ("alarms", "archives", "channels", "ingest", "manifest", "messages", "meta",
-                "metadata", "package", "pull", "sync", "tickets")
+                "metadata", "package", "pull", "sync", "thread_pulls", "threads", "tickets")
 BROADCAST_LIMIT = 10
 BROADCAST_WINDOW = 60
+MEMBER_TTL = 300
+MEMBER_TIMEOUT = 20
 MASS_MENTIONS = ("@everyone", "@here")
 
 
@@ -101,6 +116,15 @@ def _validation_detail(exc):
         message = str(error.get("msg", "invalid value"))
         parts.append(f"{where}: {message}" if where else message)
     return "; ".join(parts) or "Invalid request"
+
+
+def _iso(stamp):
+    return datetime.fromtimestamp(int(stamp), tz=timezone.utc).isoformat()
+
+
+def _asset_url(asset):
+    url = getattr(asset, "url", None)
+    return url if isinstance(url, str) and url else None
 
 
 def _json_list(raw):
@@ -288,6 +312,49 @@ async def _guild_threads(guild, cap=THREADS_CAP):
             len(rows) > cap)
 
 
+async def _channel_threads(channel, guild, include_archived):
+    """Active threads in one channel, plus its public archived threads when asked."""
+    me = getattr(guild, "me", None)
+    permissions = getattr(channel, "permissions_for", None)
+    if me is not None and callable(permissions):
+        allowed = permissions(me)
+        if not bool(getattr(allowed, "view_channel", True)):
+            raise _fail(403, "channel_forbidden", "the bot cannot view that channel")
+        if include_archived and not bool(getattr(allowed, "read_message_history", True)):
+            raise _fail(403, "threads_forbidden",
+                        "listing archived threads needs Read Message History")
+    parent = int(channel.id)
+    seen = {}
+    try:
+        active = await guild.active_threads()
+    except discord.Forbidden:
+        raise _fail(403, "threads_forbidden", "the bot cannot read this server's threads") from None
+    except (discord.HTTPException, discord.InvalidData) as exc:
+        raise _fail(502, "threads_unavailable",
+                    f"Discord refused the active threads: {str(exc)[:200]}") from None
+    for thread in active or []:
+        if int(getattr(thread, "parent_id", 0) or 0) == parent:
+            seen[int(thread.id)] = thread
+    if include_archived:
+        archived = getattr(channel, "archived_threads", None)
+        if callable(archived):
+            try:
+                async for thread in archived(limit=THREADS_CAP + 1):
+                    seen.setdefault(int(thread.id), thread)
+            except discord.Forbidden:
+                raise _fail(403, "threads_forbidden",
+                            "listing archived threads needs Read Message History") from None
+            except (discord.HTTPException, discord.InvalidData) as exc:
+                raise _fail(502, "threads_unavailable",
+                            f"Discord refused the archived threads: {str(exc)[:200]}") from None
+    rows = sorted(seen.values(), key=lambda thread: (str(getattr(thread, "name", "")).casefold(),
+                                                     int(getattr(thread, "id", 0) or 0)))
+    return ([{"id": str(thread.id), "name": str(getattr(thread, "name", "")),
+              "parent_id": str(getattr(thread, "parent_id", 0) or 0),
+              "archived": bool(getattr(thread, "archived", False))} for thread in rows[:THREADS_CAP]],
+            len(rows) > THREADS_CAP)
+
+
 async def _discord_metadata(bot, guild, limit, query, offset=0):
     channels = list(getattr(guild, "channels", None) or [])
     categories = list(getattr(guild, "categories", None) or [])
@@ -313,7 +380,8 @@ async def _discord_metadata(bot, guild, limit, query, offset=0):
                         "bot": bool(getattr(member, "bot", False))})
     page = members[offset:offset + limit]
     threads, threads_truncated = await _guild_threads(guild)
-    return {"channels": rows, "categories": category_rows, "roles": roles, "members": page,
+    return {"guild_id": str(guild.id), "channels": rows, "categories": category_rows,
+            "roles": roles, "members": page,
             "challenge_categories": _challenge_categories(bot), "threads": threads,
             "threads_truncated": threads_truncated,
             "truncated": offset + len(page) < len(members)}
@@ -461,6 +529,264 @@ def _guild_channels(guild):
             if getattr(channel, "id", None) is not None}
 
 
+def _file_limit(guild):
+    """Discord's per-file upload limit for this guild, with a conservative fallback."""
+    try:
+        value = int(getattr(guild, "filesize_limit", 0) or 0)
+    except (TypeError, ValueError):
+        value = 0
+    return value or DEFAULT_FILE_LIMIT
+
+
+def _challenge_channel(channel, guild):
+    """A channel a challenge starter post and its public thread can be created in."""
+    if _type_name(getattr(channel, "type", "")) not in CHALLENGE_TYPES:
+        return False
+    me = getattr(guild, "me", None)
+    permissions = getattr(channel, "permissions_for", None)
+    if me is None or not callable(permissions):
+        return False
+    allowed = permissions(me)
+    return bool(getattr(allowed, "view_channel", False)
+                and getattr(allowed, "send_messages", False)
+                and getattr(allowed, "send_messages_in_threads", False)
+                and getattr(allowed, "create_public_threads", False))
+
+
+def _keyed_lock(state, key):
+    """One asyncio lock per Discord target so concurrent calls cannot duplicate work."""
+    locks = getattr(state, "thread_locks", None)
+    if locks is None:
+        locks = state.thread_locks = {}
+    lock = locks.get(key)
+    if lock is None:
+        lock = locks[key] = asyncio.Lock()
+    return lock
+
+
+async def _thread_named(guild, channel, name):
+    """An active or archived thread in this channel with the legacy title, beyond any UI cap."""
+    parent = int(channel.id)
+    active = getattr(guild, "active_threads", None)
+    if callable(active):
+        try:
+            threads = await active()
+        except discord.Forbidden:
+            raise _fail(403, "threads_forbidden",
+                        "the bot cannot read this server's threads") from None
+        except (discord.HTTPException, discord.InvalidData) as exc:
+            raise _fail(502, "threads_unavailable",
+                        f"Discord refused the active threads: {str(exc)[:200]}") from None
+        for thread in threads or []:
+            if (int(getattr(thread, "parent_id", 0) or 0) == parent
+                    and str(getattr(thread, "name", "")) == name):
+                return thread
+    archived = getattr(channel, "archived_threads", None)
+    if not callable(archived):
+        return None
+    try:
+        async for thread in archived(limit=None):
+            if str(getattr(thread, "name", "")) == name:
+                return thread
+    except discord.Forbidden:
+        raise _fail(403, "threads_forbidden",
+                    "matching archived threads needs Read Message History") from None
+    except (discord.HTTPException, discord.InvalidData) as exc:
+        raise _fail(502, "threads_unavailable",
+                    f"Discord refused the archived threads: {str(exc)[:200]}") from None
+    return None
+
+
+async def _thread_by_id(guild, thread_id):
+    """One thread of this guild, whether cached or fetched from Discord."""
+    try:
+        ident = int(thread_id)
+    except (TypeError, ValueError):
+        raise _fail(404, "thread_not_found", "the guild has no thread with that id") from None
+    if ident <= 0:
+        raise _fail(404, "thread_not_found", "the guild has no thread with that id")
+    getter = getattr(guild, "get_thread", None)
+    thread = getter(ident) if callable(getter) else None
+    if thread is None:
+        fetch = getattr(guild, "fetch_channel", None)
+        if callable(fetch):
+            try:
+                thread = await fetch(ident)
+            except discord.NotFound:
+                raise _fail(404, "thread_not_found", "the guild has no thread with that id") from None
+            except discord.Forbidden:
+                raise _fail(403, "threads_forbidden",
+                            "the bot cannot read that thread") from None
+            except (discord.HTTPException, discord.InvalidData) as exc:
+                raise _fail(502, "threads_unavailable",
+                            f"Discord refused the thread: {str(exc)[:200]}") from None
+    if thread is None:
+        raise _fail(404, "thread_not_found", "the guild has no thread with that id")
+    owner = getattr(getattr(thread, "guild", None), "id", None)
+    if owner is not None and int(owner) != int(guild.id):
+        raise _fail(404, "thread_not_found", "the guild has no thread with that id")
+    kind = _type_name(getattr(thread, "type", ""))
+    if kind and "thread" not in kind:
+        raise _fail(409, "channel_wrong_type", "member pull targets a thread")
+    return thread
+
+
+def _challenge_targets(bot, guild, channel, config):
+    """The member ids a starter post enrolls: the explicit list, else the saved enabled rule."""
+    if config.member_ids is not None:
+        return [int(item) for item in config.member_ids]
+    rule = active_auto_pull_rule(bot.store, int(guild.id), int(channel.id))
+    if rule is None:
+        return []
+    return [int(item) for item in _json_list(rule.member_ids)]
+
+
+async def _post_thread_handouts(thread, handouts, payload, limit, skipped_files):
+    """Deliver every handout the starter post could not carry, one file per thread message."""
+    for handout in handouts:
+        data = payload[handout.name]
+        if len(data) > limit:
+            skipped_files.append({"name": handout.name,
+                                  "reason": f"larger than the {limit} byte upload limit"})
+            continue
+        handle = discord.File(io.BytesIO(data), filename=handout.name)
+        try:
+            await thread.send(file=handle, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException as exc:
+            # One refused file must not stop the rest of the handouts reaching the thread.
+            log.warning("Handout %s did not reach thread %s: %s", handout.name,
+                        getattr(thread, "id", ""), exc)
+            skipped_files.append({"name": handout.name,
+                                  "reason": f"Discord refused the file: {str(exc)[:120]}"})
+        finally:
+            handle.close()
+
+
+async def _create_challenge_thread(bot, guild, channel, config):
+    """Post the legacy card and its public thread, then hand over the remaining handouts."""
+    key = (config.competition, config.category, config.challenge_name)
+    name = thread_title(key, "unfinished")
+    if config.skip_if_exists:
+        existing = await _thread_named(guild, channel, name)
+        if existing is not None:
+            return {"status": "skipped", "thread_id": str(getattr(existing, "id", "")),
+                    "added_count": 0, "skipped_count": 0, "failed_members": [],
+                    "skipped_files": []}
+    limit = _file_limit(guild)
+    if sum(item.byte_size for item in config.attachments) > MAX_ATTACHMENT_BYTES:
+        raise _fail(413, "attachments_too_large",
+                    f"the attachments may not exceed {MAX_ATTACHMENT_BYTES} raw bytes in total")
+    payload = {item.name: item.raw() for item in config.attachments}
+    handouts = [Handout(item.name, len(payload[item.name]),
+                        hashlib.sha256(payload[item.name]).hexdigest())
+                for item in config.attachments]
+    embed, files, used = challenge_card(
+        competition=config.competition, category=config.category, name=config.challenge_name,
+        prompt=config.readme_markdown.strip(), raw=config.readme_markdown.encode("utf-8"),
+        handouts=handouts, read=lambda handout: payload.get(handout.name), limit=limit,
+        identifier=challenge_id(key))
+    skipped_files = []
+    try:
+        if _type_name(getattr(channel, "type", "")) == "forum":
+            raise _fail(400, "channel_unsupported",
+                        "starter posts need a text or announcement channel")
+        message = await channel.send(embed=embed, files=files)
+        thread = await create_public_thread(channel, name, message=message)
+    except discord.Forbidden:
+        raise _fail(403, "thread_forbidden",
+                    "the bot cannot post in that channel") from None
+    except discord.HTTPException as exc:
+        raise _fail(502, "discord_error",
+                    f"Discord refused the starter post: {str(exc)[:200]}") from None
+    finally:
+        for handle in files:
+            handle.close()
+    await _post_thread_handouts(thread, [item for item in handouts if item.name not in used],
+                                payload, limit, skipped_files)
+    targets = _challenge_targets(bot, guild, channel, config)
+    added, skipped, failed = 0, 0, []
+    if targets:
+        try:
+            added, skipped, failed = await enroll_thread_members(bot.store, thread, targets)
+        except (discord.HTTPException, discord.ClientException) as exc:
+            log.warning("Starter thread %s enrolled no members: %s", getattr(thread, "id", ""), exc)
+            failed = list(targets)
+    bot.store.audit(0, "challenge_thread.create", f"channel:{channel.id}",
+                    json.dumps({"thread_id": str(getattr(thread, "id", "")), "title": name,
+                                "members": [str(item) for item in targets],
+                                "added_count": added}))
+    return {"status": "created", "thread_id": str(getattr(thread, "id", "")),
+            "added_count": added, "skipped_count": skipped,
+            "failed_members": [str(item) for item in failed], "skipped_files": skipped_files}
+
+
+class _ChallengeBodyLimit:
+    """Refuse an oversized challenge JSON body before Starlette buffers it into memory."""
+
+    def __init__(self, app):
+        self.app = app
+
+    @staticmethod
+    def _guarded(scope):
+        return (str(scope.get("type")) == "http"
+                and str(scope.get("method", "")).upper() == "POST"
+                and CHALLENGE_PATH.search(scope.get("path", "")) is not None)
+
+    async def __call__(self, scope, receive, send):
+        if not self._guarded(scope):
+            return await self.app(scope, receive, send)
+        declared = {key.lower(): value for key, value in scope.get("headers") or ()}.get(
+            b"content-length")
+        if declared is None:
+            return await self._refuse(send, 411, "length_required",
+                                      "challenge requests must declare Content-Length")
+        try:
+            length = int(declared)
+        except ValueError:
+            return await self._refuse(send, 400, "invalid_request",
+                                      "Content-Length is not a number")
+        if length < 0:
+            return await self._refuse(send, 400, "invalid_request",
+                                      "Content-Length may not be negative")
+        if length > MAX_CHALLENGE_BODY_BYTES:
+            return await self._refuse(
+                send, 413, "request_too_large",
+                f"the JSON body may not exceed {MAX_CHALLENGE_BODY_BYTES} bytes")
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message.get("type") == "http.disconnect":
+                return
+            body.extend(message.get("body") or b"")
+            if len(body) > MAX_CHALLENGE_BODY_BYTES:
+                return await self._refuse(
+                    send, 413, "request_too_large",
+                    f"the JSON body may not exceed {MAX_CHALLENGE_BODY_BYTES} bytes")
+            if not message.get("more_body", False):
+                break
+        if len(body) != length:
+            return await self._refuse(send, 400, "invalid_request",
+                                      "Content-Length does not match the received body")
+        replayed = False
+
+        async def replay():
+            nonlocal replayed
+            if replayed:
+                return {"type": "http.request", "body": b"", "more_body": False}
+            replayed = True
+            return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+        return await self.app(scope, replay, send)
+
+    @staticmethod
+    async def _refuse(send, status, code, detail):
+        body = json.dumps({"error": code, "detail": detail}).encode()
+        await send({"type": "http.response.start", "status": status,
+                    "headers": [(b"content-type", b"application/json"),
+                                (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
+
 def _channel_name(event):
     """The channel title Publisher.parent creates; keep the two expressions in step."""
     return re.sub(r"[^\w-]+", "-", event.casefold()).strip("-")[:CHANNEL_NAME_CAP] or "competition"
@@ -496,6 +822,7 @@ def _rate_allows(state, now=None, limit=BROADCAST_LIMIT, window=BROADCAST_WINDOW
 def create_app(bot):
     """Build the Control API around a live bot. Starting and stopping the server stays with the caller."""
     app = FastAPI(title="ctf-archive-bot control API")
+    app.add_middleware(_ChallengeBodyLimit)
     app.state.bot = bot
     app.state.tickets = TicketBook()
     app.state.tasks = set()
@@ -515,6 +842,84 @@ def create_app(bot):
         if not guilds:
             raise _fail(503, "guild_unavailable", "the bot is not connected to a server")
         return guilds[0]
+
+    member_cache = app.state.member_cache = {}
+
+    def guild_by_id(raw):
+        try:
+            wanted = int(raw)
+        except (TypeError, ValueError):
+            wanted = None
+        for guild in getattr(bot, "guilds", None) or []:
+            if int(getattr(guild, "id", 0) or 0) == wanted:
+                return guild
+        raise _fail(404, "guild_not_found", "the bot is not connected to that server")
+
+    def channel_by_id(guild, raw):
+        try:
+            wanted = int(raw)
+        except (TypeError, ValueError):
+            wanted = None
+        channel = _guild_channels(guild).get(wanted)
+        if channel is None:
+            raise _fail(404, "channel_not_found", "the guild has no channel with that id")
+        return channel
+
+    def thread_capable(channel):
+        return _type_name(getattr(channel, "type", "")) in BINDABLE_TYPES
+
+    def rule_view(rule):
+        return {"guild_id": str(rule.guild), "channel_id": str(rule.channel),
+                "enabled": bool(rule.enabled), "include_invoker": bool(rule.include_invoker),
+                "member_ids": [str(item) for item in _json_list(rule.member_ids)],
+                "updated_at": _iso(rule.updated_at)}
+
+    async def member_rows(guild, refresh=False):
+        key = int(guild.id)
+        cached = member_cache.get(key)
+        if cached and not refresh and time.time() - cached[0] < MEMBER_TTL:
+            return cached[1]
+
+        async def roster():
+            return [member async for member in guild.fetch_members(limit=None)]
+
+        hint = ("enable the Server Members Intent (GUILD_MEMBERS) for the bot in the "
+                "Discord Developer Portal and invite it again")
+        try:
+            members = await asyncio.wait_for(roster(), timeout=MEMBER_TIMEOUT)
+        except asyncio.TimeoutError:
+            raise _fail(503, "guild_members_unavailable",
+                        "Discord did not return the member list in time") from None
+        except discord.PrivilegedIntentsRequired:
+            raise _fail(503, "guild_members_intent_missing", hint) from None
+        except discord.Forbidden:
+            raise _fail(503, "guild_members_forbidden",
+                        "the bot cannot list this server's members; check the Server Members Intent "
+                        "and that the bot can access this guild") from None
+        except discord.ClientException:
+            raise _fail(503, "guild_members_intent_missing", hint) from None
+        except discord.HTTPException as exc:
+            raise _fail(503, "guild_members_unavailable",
+                        f"Discord refused the member list: {str(exc)[:200]}") from None
+        expected = int(getattr(guild, "member_count", 0) or 0)
+        if expected and len(members) < expected:
+            raise _fail(503, "guild_members_incomplete",
+                        f"Discord returned {len(members)} of {expected} members; try again")
+        rows = []
+        for member in members:
+            if getattr(member, "bot", False):
+                continue
+            roles = [str(getattr(role, "name", "")) for role in getattr(member, "roles", None) or []
+                     if str(getattr(role, "name", "")) != "@everyone"]
+            rows.append({"id": str(member.id),
+                         "username": str(getattr(member, "name", "")),
+                         "display_name": str(getattr(member, "display_name", None)
+                                             or getattr(member, "name", "")),
+                         "avatar_url": _asset_url(getattr(member, "display_avatar", None)),
+                         "roles": roles})
+        rows.sort(key=lambda row: (row["display_name"].casefold(), row["username"].casefold()))
+        member_cache[key] = (time.time(), rows)
+        return rows
 
     async def download_auth(request: Request):
         ticket = request.query_params.get("ticket", "").strip()
@@ -737,6 +1142,137 @@ def create_app(bot):
             raise _fail(404, "channel_not_bound", "no channel is bound to that event")
         bot.store.unbind(guild.id, event)
         return {"event": event, "unbound": True}
+
+    @api.get("/guilds")
+    async def list_guilds():
+        guilds = list(getattr(bot, "guilds", None) or [])
+        if not guilds:
+            raise _fail(503, "guild_unavailable", "the bot is not connected to a server")
+        rows = [{"id": str(guild.id), "name": str(getattr(guild, "name", "")),
+                 "icon_url": _asset_url(getattr(guild, "icon", None))} for guild in guilds]
+        rows.sort(key=lambda row: row["name"].casefold())
+        return {"guilds": rows}
+
+    @api.get("/guilds/{guild_id}/channels")
+    async def list_guild_channels(guild_id: str):
+        guild = guild_by_id(guild_id)
+        catalogue = _guild_channels(guild)
+        categories = getattr(guild, "categories", None)
+        if not isinstance(categories, list):
+            categories = [channel for channel in catalogue.values()
+                          if _type_name(getattr(channel, "type", "")) == "category"]
+        categories = {int(channel.id): channel for channel in categories
+                      if getattr(channel, "id", None) is not None}
+        rows = []
+        for channel in catalogue.values():
+            if not _challenge_channel(channel, guild):
+                continue
+            position = int(getattr(channel, "position", 0) or 0)
+            parent_id = getattr(channel, "category_id", None)
+            parent = getattr(channel, "category", None) or (
+                categories.get(int(parent_id)) if parent_id else None)
+            parent_id = str(parent_id) if parent_id else None
+            parent_name = str(getattr(parent, "name", "")) if parent else None
+            rows.append(((int(getattr(parent, "position", 0) or 0) if parent else 0), position,
+                         str(getattr(channel, "name", "")).casefold(),
+                         {"id": str(channel.id), "name": str(getattr(channel, "name", "")),
+                          "type": _type_name(getattr(channel, "type", "")),
+                          "category_id": parent_id, "category_name": parent_name,
+                          "parent_id": parent_id, "parent_name": parent_name,
+                          "position": position}))
+        rows.sort(key=lambda row: row[:3])
+        return {"channels": [row[3] for row in rows], "file_limit": _file_limit(guild)}
+
+    @api.get("/guilds/{guild_id}/channels/{channel_id}/threads")
+    async def list_channel_threads(guild_id: str, channel_id: str, archived: bool = False):
+        guild = guild_by_id(guild_id)
+        channel = channel_by_id(guild, channel_id)
+        if not thread_capable(channel):
+            raise _fail(409, "channel_wrong_type",
+                        "threads are listed for text, announcement or forum channels")
+        threads, truncated = await _channel_threads(channel, guild, archived)
+        return {"threads": threads, "truncated": truncated}
+
+    @api.post("/guilds/{guild_id}/channels/{channel_id}/challenge-threads", status_code=201)
+    async def create_challenge_thread(guild_id: str, channel_id: str,
+                                      config: ChallengeThreadConfig, response: Response):
+        guild = guild_by_id(guild_id)
+        channel = channel_by_id(guild, channel_id)
+        if not _challenge_channel(channel, guild):
+            raise _fail(409, "channel_wrong_type",
+                        "starter posts need a text or announcement channel the bot can post in")
+        async with _keyed_lock(app.state, (int(guild.id), int(channel.id))):
+            result = await _create_challenge_thread(bot, guild, channel, config)
+        if result["status"] == "skipped":
+            response.status_code = 200
+        return result
+
+    @api.post("/guilds/{guild_id}/threads/{thread_id}/members")
+    async def pull_thread_members(guild_id: str, thread_id: str, config: ThreadMembersConfig):
+        guild = guild_by_id(guild_id)
+        thread = await _thread_by_id(guild, thread_id)
+        member_ids = [int(item) for item in config.member_ids]
+        async with _keyed_lock(app.state, (int(guild.id), int(thread_id))):
+            try:
+                added, skipped, failed = await enroll_thread_members(bot.store, thread, member_ids)
+            except discord.Forbidden:
+                raise _fail(403, "thread_forbidden",
+                            "the bot cannot manage that thread") from None
+            except discord.HTTPException as exc:
+                raise _fail(502, "discord_error",
+                            f"Discord refused the pull: {str(exc)[:200]}") from None
+        return {"thread_id": str(thread_id), "added_count": added,
+                "skipped_count": skipped, "failed_members": [str(item) for item in failed]}
+
+    @api.get("/guilds/{guild_id}/members")
+    async def list_guild_members(guild_id: str, refresh: bool = False):
+        guild = guild_by_id(guild_id)
+        return {"members": await member_rows(guild, refresh)}
+
+    @api.get("/guilds/{guild_id}/thread-pull-rules")
+    async def list_thread_pull_rules(guild_id: str):
+        guild = guild_by_id(guild_id)
+        return {"rules": [rule_view(rule) for rule in bot.store.thread_pull_rules(int(guild.id))]}
+
+    @api.put("/guilds/{guild_id}/thread-pull-rules/{channel_id}")
+    async def save_thread_pull_rule(guild_id: str, channel_id: str, config: ThreadPullRuleConfig):
+        guild = guild_by_id(guild_id)
+        channel = channel_by_id(guild, channel_id)
+        if not thread_capable(channel):
+            raise _fail(409, "channel_wrong_type", "auto-pull works in text, announcement or forum channels")
+        fields = {name: value for name, value in config.model_dump(exclude_unset=True).items()
+                  if value is not None}
+        if not fields:
+            raise _fail(400, "empty_update", "provide enabled, include_invoker or member_ids")
+        stored = bot.store.thread_pull_rule(int(guild.id), int(channel.id))
+        enabled = fields.get("enabled", bool(stored.enabled) if stored else False)
+        include_invoker = fields.get("include_invoker", bool(stored.include_invoker) if stored else True)
+        member_ids = fields.get("member_ids", _json_list(stored.member_ids) if stored else [])
+        rule = bot.store.save_thread_pull_rule(int(guild.id), int(channel.id), enabled,
+                                               include_invoker, member_ids)
+        bot.store.audit(0, "thread_pull.rule", f"channel:{channel.id}",
+                        json.dumps({"enabled": bool(enabled), "include_invoker": bool(include_invoker),
+                                    "member_ids": [int(item) for item in member_ids]}))
+        return {"rule": rule_view(rule)}
+
+    @api.delete("/guilds/{guild_id}/thread-pull-rules/{channel_id}")
+    async def delete_thread_pull_rule(guild_id: str, channel_id: str):
+        guild = guild_by_id(guild_id)
+        channel = channel_by_id(guild, channel_id)
+        bot.store.delete_thread_pull_rule(int(guild.id), int(channel.id))
+        bot.store.audit(0, "thread_pull.clear", f"channel:{channel.id}", "")
+        return {"deleted": True}
+
+    @api.get("/guilds/{guild_id}/thread-pulls")
+    async def list_thread_pulls(guild_id: str, limit: int = 20):
+        guild = guild_by_id(guild_id)
+        limit = max(1, min(limit, 200))
+        return {"pulls": [{"guild_id": str(event.guild), "channel_id": str(event.channel),
+                           "thread_id": str(event.thread), "added_count": event.added,
+                           "skipped_count": event.skipped,
+                           "failed_members": [str(item) for item in _json_list(event.failed)],
+                           "timestamp": _iso(event.created_at)}
+                          for event in bot.store.recent_thread_pulls(int(guild.id), limit)]}
 
     @api.get("/broadcast/channels")
     async def get_broadcast_channels():

@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -94,6 +95,28 @@ class Job:
     finished_at: int | None
     artifact_sha256: str | None = None
     artifact_bytes: int | None = None
+
+
+@dataclass
+class ThreadPullRule:
+    guild: int
+    channel: int
+    enabled: int
+    include_invoker: int
+    member_ids: str
+    updated_at: int
+
+
+@dataclass
+class ThreadPullEvent:
+    id: int
+    guild: int
+    channel: int
+    thread: int
+    added: int
+    skipped: int
+    failed: str
+    created_at: int
 
 
 class Store:
@@ -343,3 +366,47 @@ class Store:
                                "FROM archive_jobs "
                                "ORDER BY created_at DESC LIMIT ?", (limit,))
         return [Job(*row) for row in rows]
+
+    # --- thread auto-pull ----------------------------------------------
+    def thread_pull_rules(self, guild):
+        rows = self.db.execute(
+            "SELECT guild,channel,enabled,include_invoker,member_ids,updated_at "
+            "FROM thread_pull_rules WHERE guild=? ORDER BY channel", (guild,))
+        return [ThreadPullRule(*row) for row in rows]
+
+    def thread_pull_rule(self, guild, channel):
+        row = self.db.execute(
+            "SELECT guild,channel,enabled,include_invoker,member_ids,updated_at "
+            "FROM thread_pull_rules WHERE guild=? AND channel=?", (guild, channel)).fetchone()
+        return ThreadPullRule(*row) if row else None
+
+    def save_thread_pull_rule(self, guild, channel, enabled, include_invoker, member_ids):
+        stamp = int(time.time())
+        with self.db:
+            self.db.execute(
+                "INSERT INTO thread_pull_rules(guild,channel,enabled,include_invoker,member_ids,updated_at) "
+                "VALUES(?,?,?,?,?,?) ON CONFLICT(guild,channel) DO UPDATE SET "
+                "enabled=excluded.enabled,include_invoker=excluded.include_invoker,"
+                "member_ids=excluded.member_ids,updated_at=excluded.updated_at",
+                (guild, channel, int(bool(enabled)), int(bool(include_invoker)),
+                 json.dumps([int(item) for item in member_ids]), stamp))
+        return self.thread_pull_rule(guild, channel)
+
+    def delete_thread_pull_rule(self, guild, channel):
+        with self.db:
+            return self.db.execute("DELETE FROM thread_pull_rules WHERE guild=? AND channel=?",
+                                   (guild, channel)).rowcount
+
+    def record_thread_pull(self, guild, channel, thread, added, skipped, failed):
+        with self.db:
+            self.db.execute(
+                "INSERT INTO thread_pull_events(guild,channel,thread,added,skipped,failed,created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (guild, channel, thread, int(added), int(skipped),
+                 json.dumps([int(item) for item in failed]), int(time.time())))
+
+    def recent_thread_pulls(self, guild, limit=20):
+        rows = self.db.execute(
+            "SELECT id,guild,channel,thread,added,skipped,failed,created_at FROM thread_pull_events "
+            "WHERE guild=? ORDER BY id DESC LIMIT ?", (guild, limit))
+        return [ThreadPullEvent(*row) for row in rows]

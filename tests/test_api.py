@@ -356,7 +356,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(body["schema"], SCHEMA_VERSION)
         self.assertEqual(body["capabilities"], ["alarms", "archives", "channels", "ingest", "manifest",
                                                  "messages", "meta", "metadata", "package", "pull",
-                                                 "sync", "tickets"])
+                                                 "sync", "thread_pulls", "threads", "tickets"])
         self.assertEqual(body["broadcast"], {"channels": [], "source": "none"})
         unauthorized = self.client.get("/api/v1/meta")
         self.assertEqual((unauthorized.status_code, unauthorized.json()["error"]),
@@ -376,9 +376,10 @@ class ApiTests(unittest.TestCase):
         response = self.client.get("/api/v1/discord/metadata", headers=self.auth)
         self.assertEqual(response.status_code, 200)
         body = response.json()
-        self.assertEqual(set(body), {"channels", "categories", "roles", "members",
+        self.assertEqual(set(body), {"guild_id", "channels", "categories", "roles", "members",
                                      "challenge_categories", "threads", "threads_truncated",
                                      "truncated"})
+        self.assertEqual(body["guild_id"], "1")
         self.assertEqual(body["challenge_categories"], {})
         self.assertEqual(body["threads"], [])
         self.assertFalse(body["threads_truncated"])
@@ -1032,6 +1033,16 @@ class RouteTests(unittest.TestCase):
             ("GET", "/api/v1/archives/{job_id}/download"),
             ("GET", "/api/v1/channels"), ("POST", "/api/v1/channels"),
             ("DELETE", "/api/v1/channels/{event}"),
+            ("GET", "/api/v1/guilds"),
+            ("GET", "/api/v1/guilds/{guild_id}/channels"),
+            ("GET", "/api/v1/guilds/{guild_id}/channels/{channel_id}/threads"),
+            ("POST", "/api/v1/guilds/{guild_id}/channels/{channel_id}/challenge-threads"),
+            ("POST", "/api/v1/guilds/{guild_id}/threads/{thread_id}/members"),
+            ("GET", "/api/v1/guilds/{guild_id}/members"),
+            ("GET", "/api/v1/guilds/{guild_id}/thread-pull-rules"),
+            ("PUT", "/api/v1/guilds/{guild_id}/thread-pull-rules/{channel_id}"),
+            ("DELETE", "/api/v1/guilds/{guild_id}/thread-pull-rules/{channel_id}"),
+            ("GET", "/api/v1/guilds/{guild_id}/thread-pulls"),
             ("GET", "/api/v1/broadcast/channels"), ("PUT", "/api/v1/broadcast/channels"),
             ("POST", "/api/v1/messages"),
             ("POST", "/api/v1/sync"),

@@ -11,7 +11,7 @@ import discord
 from .archive import (PACKAGE, atomic_write, challenge_id, children, component, crawler_read,
                       delivery_stamp, encode, events, file_stamp, has_challenge_folder, read_catalog,
                       read_challenge, release_files)
-from .discord_sync import enroll_members
+from .discord_sync import active_auto_pull_rule, enroll_members, pull_selected_members
 from .sync import CATALOG, exclusive
 
 log = logging.getLogger(__name__)
@@ -135,6 +135,12 @@ class ArchiveWatcher:
         known[bot.publisher.current] = anchor.id
         delivered = {name: bot.store.delivered(channel) for name, channel in known.items()}
 
+        if os.environ.get("CTF_ARCHIVE_WATCH_HOLD") == "1":
+            self.pending = sum(delivered.get(key[0], {}).get(challenge_id(key)) not in (stamp, "baseline")
+                               for key, stamp in found.items())
+            self.state = "Paused by operator"
+            return
+
         ready = []
         self.pending = 0
         for key, stamp in found.items():
@@ -164,19 +170,25 @@ class ArchiveWatcher:
                     try:
                         def current():
                             return has_challenge_folder(bot.archive, key)
-                        await bot.publisher.publish(parent, entry)
+                        pulled = []
+                        await bot.publisher.publish(parent, entry, enrollment=pulled)
                         card = bot.store.card(parent.id, entry.identifier)
-                        thread = await bot.publisher.thread(parent, card.message, entry, card.status)
+                        thread = await bot.publisher.thread(parent, card.message, entry, card.status,
+                                                            enrollment=pulled)
                         if package:
                             handout = next(h for h in entry.handouts if h.name == PACKAGE)
                             await send_package(thread, bot.user.id, handout, package, current=current)
                         if card.status == "unfinished" and current():
-                            if parent.id not in rosters:
-                                rosters[parent.id] = [m async for m in parent.guild.fetch_members(limit=None)
-                                          if parent.permissions_for(m).view_channel]
-                            _, failed = await enroll_members(thread, rosters[parent.id], current=current)
-                            if failed:
-                                raise RuntimeError(f"{failed} member additions need a retry")
+                            if active_auto_pull_rule(bot.store, parent.guild.id, parent.id):
+                                if not pulled:
+                                    await pull_selected_members(bot.store, thread)
+                            else:
+                                if parent.id not in rosters:
+                                    rosters[parent.id] = [m async for m in parent.guild.fetch_members(limit=None)
+                                              if parent.permissions_for(m).view_channel]
+                                _, failed = await enroll_members(thread, rosters[parent.id], current=current)
+                                if failed:
+                                    raise RuntimeError(f"{failed} member additions need a retry")
                         if current():
                             bot.store.finish_delivery(parent.id, entry.identifier, stamp)
                             self.pending -= 1

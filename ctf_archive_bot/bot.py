@@ -9,7 +9,8 @@ from discord import app_commands
 
 from .alarms import Alarms, alarm_embed
 from .archive import atomic_write, challenge_id, competition_order, has_challenge_folder, read_catalog
-from .discord_sync import CHANNEL_TYPES, Publisher, clip, enroll_members, marked_status
+from .discord_sync import (CHANNEL_TYPES, Publisher, active_auto_pull_rule, clip, enroll_members, marked_status,
+                           pull_selected_members)
 from .downloads import Downloads
 from .duplicates import collapse
 from .picker import Picker
@@ -445,7 +446,7 @@ class Bot(discord.Client):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with self.work:
-            link = await self.publisher.apply_status(parent, entry, state)
+            link = await self.publisher.apply_status(parent, entry, state, invoker=interaction.user.id)
         self.store.audit(interaction.user.id, "status.mark", entry.identifier, state)
         await interaction.followup.send(f"Marked {STATES[state][0]}. [Open the thread]({link})", ephemeral=True)
 
@@ -486,27 +487,38 @@ class Bot(discord.Client):
                     if key[0] != event:
                         continue
                     try:
-                        counts[await self.publisher.publish(parent, entry)] += 1
+                        pulled = []
+                        counts[await self.publisher.publish(parent, entry, invoker=interaction.user.id,
+                                                           enrollment=pulled)] += 1
                         card = self.store.card(parent.id, entry.identifier)
                         if card.status == "unfinished":
-                            enrollment.append((parent, card.message, key))
+                            enrollment.append((parent, card.message, key, pulled))
                     except (discord.HTTPException, OSError, ValueError) as exc:
                         failures.append(f"{'/'.join(key)} ({type(exc).__name__})")
                         log.exception("Cannot publish %s", key)
             if enrollment:
                 await interaction.edit_original_response(content=(
                     f"{len(enrollment)} challenge threads ready. Checking server membership…"))
-                roster = [member async for member in anchor.guild.fetch_members(limit=None)]
-                eligible = {}
-                for parent, thread_id, key in enrollment:
+                roster, eligible = None, {}
+                for parent, thread_id, key, pulled in enrollment:
                     if not has_challenge_folder(self.archive, key):
                         continue
-                    if parent.id not in eligible:
-                        eligible[parent.id] = [m for m in roster if parent.permissions_for(m).view_channel]
                     try:
                         thread = await self.fetch_channel(thread_id)
                         if not isinstance(thread, discord.Thread) or thread.parent_id != parent.id:
                             raise ValueError("Challenge thread belongs to another channel")
+                        if active_auto_pull_rule(self.store, anchor.guild.id, parent.id):
+                            results = pulled or [await pull_selected_members(
+                                self.store, thread, invoker=interaction.user.id)]
+                            for outcome in results:
+                                if outcome:
+                                    counts["joined"] += outcome[0]
+                                    counts["member_errors"] += len(outcome[2])
+                            continue
+                        if roster is None:
+                            roster = [member async for member in anchor.guild.fetch_members(limit=None)]
+                        if parent.id not in eligible:
+                            eligible[parent.id] = [m for m in roster if parent.permissions_for(m).view_channel]
                         added, failed = await enroll_members(thread, eligible[parent.id],
                                                              current=lambda: has_challenge_folder(self.archive, key))
                         counts["joined"] += added

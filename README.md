@@ -109,14 +109,20 @@ When `CTF_ARCHIVE_BOT_API_TOKEN` is set and the `api` feature is enabled, the bo
 
 `POST /api/v1/pull` has two outcomes. Without `dry_run` it validates the plan, persists the named preset for `mode: save` or `both`, and answers `202` with the queued job id and entry count; an empty resolution is `409 no_matches`. With `dry_run: true` it validates and resolves the same way but answers `200` with `{dry_run, event, scope, mode, challenges, members, eta_seconds}`, queues no job and saves no preset, so an empty resolution is a `200` preview with `challenges: 0`; a `save` or `both` dry run also skips the preset requirement because nothing is written.
 
+`GET /api/v1/guilds/{guild_id}/channels/{channel_id}/threads` lists one channel's threads. With `archived=false` (the default) it returns active threads only; `archived=true` adds accessible public archived threads. The response is `{"threads":[{"id":"...","name":...,"parent_id":"...","archived":...}],"truncated":false}`; thread and parent ids are JSON strings, and `truncated` is true when the 500-row cap hides threads. A text, announcement or forum channel is required; other types return `409 channel_wrong_type`. A bot that cannot view the channel gets `403 channel_forbidden`, and archived listing also needs Read Message History (`403 threads_forbidden`).
+
+`GET /api/v1/guilds/{guild_id}/members` reads the full non-bot roster through `fetch_members(limit=None)`, caches it for five minutes, and returns `{"members":[{"id","username","display_name","avatar_url","roles"}]}`. It returns a structured 503 when Discord times out (`guild_members_unavailable`), refuses the roster because the bot lacks the Server Members Intent or guild access (`guild_members_forbidden`), needs the Server Members Intent (`guild_members_intent_missing`), or returns fewer members than `member_count` (`guild_members_incomplete`) instead of a partial list.
+
 `POST /api/v1/messages` posts one prepared message into a channel on the effective broadcast allow-list: the stored `broadcast_channels` list when one exists, otherwise `CTF_ARCHIVE_BOT_BROADCAST_CHANNELS` (comma-separated ids). An empty effective list disables the route. It refuses `@everyone` and `@here`, sends with `AllowedMentions.none()`, answers a `dry_run` preview without sending anything, and stops after ten sends a minute. `GET /api/v1/broadcast/channels` reports the list and its source, `PUT /api/v1/broadcast/channels` replaces it after checking every id, and `GET /api/v1/meta` reports it to an authenticated caller.
 
 | Route | Purpose |
 | --- | --- |
 | `GET /health` | Unauthenticated liveness, schema and release identity, thread headroom, queue depth and listener snapshot |
 | `GET /api/v1/meta` | API version, bot version, version code, schema and capability list |
-| `GET /api/v1/discord/metadata` | Channels, Discord categories, roles, a filtered, paginated member list, forum threads (`threads`, `threads_truncated`), and `challenge_categories` (the archive tree's event -> challenge-category vocabulary that a pull filter accepts) |
+| `GET /api/v1/discord/metadata` | `guild_id` (the resolved default guild), channels, Discord categories, roles, a filtered, paginated member list, forum threads (`threads`, `threads_truncated`), and `challenge_categories` (the archive tree's event -> challenge-category vocabulary that a pull filter accepts) |
 | `GET` / `POST /api/v1/channels` | List event-channel bindings, or bind an event to an existing channel or a new one |
+| `GET /api/v1/guilds/{guild_id}/channels/{channel_id}/threads` | Active threads, plus accessible public archived threads when `archived=true`, with a `truncated` flag |
+| `GET /api/v1/guilds/{guild_id}/members` | Complete non-bot member roster with usernames, display names, avatars and roles |
 | `DELETE /api/v1/channels/{event}` | Remove an event's channel binding |
 | `POST /api/v1/pull` | Preview a pull plan with `dry_run`, or enqueue it |
 | `GET /api/v1/pull/{job_id}` | Read one background job |
@@ -133,6 +139,24 @@ When `CTF_ARCHIVE_BOT_API_TOKEN` is set and the `api` feature is enabled, the bo
 | `POST /api/v1/messages` | Post one prepared message into an allow-listed channel |
 | `GET` / `PUT /api/v1/broadcast/channels` | Read or replace the broadcast allow-list |
 | `POST /api/v1/ingest/challenges` | Write a ChallengeBundle v1 into the archive |
+
+### Live thread probe
+
+`tools/live_thread_probe.py` creates one bot-owned sample thread through the production `Publisher.create_and_apply_rule` path and the saved auto-pull rule for the parent channel in the deployment checkout's runtime database. It authenticates with `discord.Client.login` over HTTP only, never starts the bot or a gateway, never calls the Control API, never deletes the sample, and never retries enrollment. The starter message uses `AllowedMentions.none()`; the thread name rejects `@`, so the sample mentions nobody.
+
+Dry run (the default; no Discord connection):
+
+```sh
+.venv/bin/python tools/live_thread_probe.py --channel <channel-id>
+```
+
+Live run, leaving an active sample thread for inspection:
+
+```sh
+.venv/bin/python tools/live_thread_probe.py --channel <channel-id> --confirm
+```
+
+The channel must already have an enabled saved rule with explicit member ids; otherwise the probe exits before creating anything. It verifies `guild.active_threads()`, `thread.fetch_members()`, parent and archive state, and the recorded `thread_pull_events` row, then prints JSON with `thread_id` and `parent_id` as strings, the rule, the member presence and the telemetry. `--name` overrides the timestamped default; `--repo` points at another deployment checkout. The token comes from that checkout's `.env`; no token or real id belongs in the repository.
 
 ## Automatic crawler releases
 
