@@ -105,6 +105,23 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.thread.edit.await_args.kwargs["archived"])
         self.assertEqual(self.store.card(21, self.entry.identifier).status, "solved")
 
+    async def test_shared_create_and_apply_rule_uses_the_saved_rule(self):
+        forum = MagicMock(spec=discord.ForumChannel)
+        forum.id, forum.guild = 21, self.parent.guild
+        forum.create_thread.return_value = SimpleNamespace(thread=self.thread)
+        self.store.save_thread_pull_rule(22, 21, True, False, [7])
+        self.parent.guild.get_member = MagicMock(return_value=SimpleNamespace(id=7, bot=False))
+        self.thread.guild = self.parent.guild
+        self.thread.fetch_members = AsyncMock(return_value=[])
+
+        created = await self.p.create_and_apply_rule(forum, "probe", embed=discord.Embed())
+
+        self.assertIs(created, self.thread)
+        forum.create_thread.assert_awaited_once()
+        self.thread.add_user.assert_awaited_once()
+        event = self.store.recent_thread_pulls(22)[0]
+        self.assertEqual((event.added, event.skipped, event.failed), (1, 0, "[]"))
+
     async def test_enrollment_backfills_and_preserves_archived_threads(self):
         members = [SimpleNamespace(id=i) for i in range(3)]
         self.thread.archived = True

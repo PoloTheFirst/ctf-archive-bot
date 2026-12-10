@@ -70,6 +70,15 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.thread.add_user = AsyncMock(side_effect=self.roster.append)
         self.w = ArchiveWatcher(self.bot)
 
+    async def test_operator_hold_counts_without_delivering(self):
+        (self.folder / "README.md").write_text("Sample task")
+        with unittest.mock.patch.dict(os.environ, CTF_ARCHIVE_WATCH_HOLD="1"):
+            await self.w.scan()
+            await self.w.scan()
+        self.assertEqual((self.w.state, self.w.pending), ("Paused by operator", 1))
+        self.bot.publisher.publish.assert_not_awaited()
+        self.assertEqual(self.store.delivered(22), {})
+
     async def test_future_event_discovery_uses_its_own_channel(self):
         for event in ("3-old", "4-event", "5-later"):
             folder = self.archive / event / "misc" / "Same"

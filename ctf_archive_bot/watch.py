@@ -135,6 +135,12 @@ class ArchiveWatcher:
         known[bot.publisher.current] = anchor.id
         delivered = {name: bot.store.delivered(channel) for name, channel in known.items()}
 
+        if os.environ.get("CTF_ARCHIVE_WATCH_HOLD") == "1":
+            self.pending = sum(delivered.get(key[0], {}).get(challenge_id(key)) not in (stamp, "baseline")
+                               for key, stamp in found.items())
+            self.state = "Paused by operator"
+            return
+
         ready = []
         self.pending = 0
         for key, stamp in found.items():
