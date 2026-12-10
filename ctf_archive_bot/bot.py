@@ -23,6 +23,7 @@ from .watch import ArchiveWatcher
 
 log = logging.getLogger(__name__)
 UNCLAIMED_GRACE = 1.0
+THREAD_CREATE_SETTLE = 1.5
 
 
 class Bot(discord.Client):
@@ -129,6 +130,25 @@ class Bot(discord.Client):
             await self.tree.sync(guild=channel.guild)
         finally:
             await self.close()
+
+    async def on_thread_create(self, thread):
+        """A thread opened by hand enrolls its channel rule; a bot thread already did."""
+        guild = getattr(thread, "guild", None)
+        parent_id = getattr(thread, "parent_id", None)
+        if guild is None or parent_id is None or getattr(thread, "owner_id", None) == self.user.id:
+            return
+        if marked_status(getattr(thread, "name", "")):
+            return
+        if active_auto_pull_rule(self.store, guild.id, parent_id) is None:
+            return
+        # Discord settles a new thread's permissions just after THREAD_CREATE, and an add
+        # that races that window fails for every target, so wait one breath before adding.
+        await asyncio.sleep(THREAD_CREATE_SETTLE)
+        owner = getattr(thread, "owner_id", None)
+        if await pull_selected_members(self.store, thread, invoker=owner) is None:
+            # The rule is enabled but selected nobody: record the consultation so an operator
+            # can tell this apart from a thread the bot never saw.
+            self.store.record_thread_pull(int(guild.id), int(parent_id), int(thread.id), 0, 0, [])
 
     async def on_raw_thread_update(self, payload):
         name = payload.data.get("name", "")
