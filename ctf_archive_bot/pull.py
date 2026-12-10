@@ -125,7 +125,8 @@ class PullQueue:
             try:
                 joined, errors = await enroll_members(
                     thread, [m for m in eligible if parent.permissions_for(m).view_channel],
-                    current=lambda: has_challenge_folder(self.bot.archive, challenge.key))
+                    current=lambda: has_challenge_folder(
+                        self.bot.archive, challenge.key, getattr(self.bot.publisher, "paths", None)))
                 added += joined
                 failed += errors
             except discord.HTTPException as exc:
@@ -296,7 +297,8 @@ class Pulls:
         if parent is None:
             raise ValueError("The competition channel is unavailable")
         for key, entry in sorted(catalog.items()):
-            if key[0] != plan.event or not has_challenge_folder(self.bot.archive, key):
+            if key[0] != plan.event or not has_challenge_folder(
+                    self.bot.archive, key, getattr(self.bot.publisher, "paths", None)):
                 continue
             if plan.categories != ["*"] and key[1] not in plan.categories:
                 continue

@@ -38,21 +38,31 @@ def children(folder):
                    and not p.is_symlink() and p.is_dir()), key=lambda p: p.name)
 
 
-def has_challenge_folder(root, key):
-    folder = root.joinpath(*key)
+def release_folder(root, key, paths=None):
+    """The on-disk folder of a release; a renamed competition resolves through its canonical path.
+
+    paths is the optional {competition: on-disk folder} mapping the watcher discovered; anything
+    that is not such a mapping is ignored so callers without a watcher keep the plain join.
+    """
+    base = paths.get(key[0]) if isinstance(paths, dict) else None
+    return Path(base).joinpath(*key[1:]) if base is not None else root.joinpath(*key)
+
+
+def has_challenge_folder(root, key, paths=None):
+    folder = release_folder(root, key, paths)
     return folder.is_dir() and folder.resolve() == folder
 
 
-def replaced_paths(root, catalog, live_keys):
+def replaced_paths(root, catalog, live_keys, paths=None):
     """Find former paths whose challenge now exists under another category in the same event."""
     by_name = {}
     for event, category, name in live_keys:
         by_name.setdefault((event, name), []).append((event, category, name))
     for old in catalog:
-        if old in live_keys or has_challenge_folder(root, old):
+        if old in live_keys or has_challenge_folder(root, old, paths):
             continue
         matches = by_name.get((old[0], old[2]), ())
-        if any(has_challenge_folder(root, new) for new in matches):
+        if any(has_challenge_folder(root, new, paths) for new in matches):
             yield old
 
 

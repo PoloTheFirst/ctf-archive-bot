@@ -159,6 +159,17 @@ class Store:
             self.db.execute("INSERT INTO settings(key,value) VALUES(?,?) "
                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
 
+    def competition_alias(self, guild, folder):
+        row = self.db.execute("SELECT canonical FROM competition_alias WHERE guild=? AND folder=?",
+                              (guild, folder)).fetchone()
+        return row[0] if row else None
+
+    def remember_competition_alias(self, guild, folder, canonical):
+        with self.db:
+            self.db.execute("INSERT INTO competition_alias VALUES(?,?,?,?) ON CONFLICT(guild,folder) "
+                            "DO UPDATE SET canonical=excluded.canonical",
+                            (guild, folder, canonical, int(time.time())))
+
     def card(self, parent, key):
         row = self.db.execute("SELECT parent,message,signature,status,applied FROM cards "
                               "WHERE parent=? AND key=?", (parent, key)).fetchone()
@@ -176,10 +187,10 @@ class Store:
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO cards(parent,key) VALUES(?,?)", (parent, key))
 
-    def retire_moved(self, guild, archive, catalog, live_keys):
+    def retire_moved(self, guild, archive, catalog, live_keys, paths=None):
         channels = self.channels(guild)
         with self.db:
-            for old in replaced_paths(archive, catalog, live_keys):
+            for old in replaced_paths(archive, catalog, live_keys, paths):
                 parent = channels.get(old[0])
                 key = challenge_id(old)
                 card = self.card(parent, key)

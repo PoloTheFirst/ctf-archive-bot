@@ -265,7 +265,8 @@ class Downloads:
         destination = self.bot.settings.runtime / "packages" / f"{job_id}.tar.gz"
         result = await asyncio.to_thread(
             build_package, self.bot.archive, destination, event=config["event"], scope=config["scope"],
-            entries=pairs, thread_logs=logs, include_thread_log=config["thread_log"])
+            entries=pairs, thread_logs=logs, include_thread_log=config["thread_log"],
+            paths=getattr(getattr(self.bot, "publisher", None), "paths", None))
         self.bot.store.update_job(job_id, state="done", progress=len(entries), total=len(entries),
                                   artifact=str(destination), artifact_sha256=result.get("sha256"),
                                   artifact_bytes=result.get("bytes"), finished_at=int(time.time()))

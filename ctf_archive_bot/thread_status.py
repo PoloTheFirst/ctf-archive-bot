@@ -16,11 +16,15 @@ class ThreadStatusSync:
         self.bot = bot
         self.last_scan = 0
 
+    def folders(self):
+        """The watcher's competition identity to on-disk folder map, when it has scanned."""
+        return getattr(self.bot.publisher, "paths", None)
+
     def tracked(self, channels):
         catalog = read_catalog(self.bot.settings.runtime / CATALOG, self.bot.first_number)
         paths = {parent: {} for parent in channels.values()}
         for key, entry in catalog.items():
-            if key[0] in channels and has_challenge_folder(self.bot.archive, key):
+            if key[0] in channels and has_challenge_folder(self.bot.archive, key, self.folders()):
                 paths[channels[key[0]]][entry.identifier] = key
         tracked = {}
         for parent, active in paths.items():
@@ -42,7 +46,8 @@ class ThreadStatusSync:
             if not isinstance(thread, discord.Thread) or thread.parent_id != parent:
                 return
             current = marked_status(thread.name)
-            if not current or current == card.status or not has_challenge_folder(self.bot.archive, path):
+            if not current or current == card.status or not has_challenge_folder(
+                    self.bot.archive, path, self.folders()):
                 return
             # Only a confirmed flag may change status (D8). A hand edit is reverted and audited.
             get_channel = getattr(self.bot, "get_channel", lambda _id: None)

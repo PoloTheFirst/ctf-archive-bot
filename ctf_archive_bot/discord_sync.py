@@ -9,7 +9,7 @@ from urllib.parse import unquote
 
 import discord
 
-from .archive import MEDIA, has_challenge_folder
+from .archive import MEDIA, has_challenge_folder, release_folder
 from .state import STATES
 
 CHANNEL_TYPES = (discord.TextChannel, discord.ForumChannel)
@@ -69,9 +69,9 @@ def marker(entry):
     return "ctf-archive/" + entry.identifier
 
 
-def read_handout(archive, key, handout):
+def read_handout(archive, key, handout, paths=None):
     """The verified bytes of one archived handout, or None when it is not uploadable."""
-    path = archive.joinpath(*key, handout.name)
+    path = release_folder(archive, key, paths).joinpath(handout.name)
     if path.suffix.lower() not in MEDIA or path.is_symlink() or not path.is_file():
         return None
     if path.resolve() != path:
@@ -114,7 +114,7 @@ def challenge_card(*, competition, category, name, prompt, raw, handouts, read, 
     return embed, files, used
 
 
-def card_payload(entry, repo, archive, limit, runtime=None):
+def card_payload(entry, repo, archive, limit, runtime=None, paths=None):
     event, category, name = entry.key
     doc = (runtime or repo / ".runtime").joinpath("challenges", *entry.key, "README.md")
     raw = doc.read_bytes() if doc.is_file() else b""
@@ -123,7 +123,7 @@ def card_payload(entry, repo, archive, limit, runtime=None):
     prompt = raw.decode("utf-8", errors="replace").strip()
     embed, files, _ = challenge_card(
         competition=event, category=category, name=name, prompt=prompt, raw=raw,
-        handouts=entry.handouts, read=lambda item: read_handout(archive, entry.key, item),
+        handouts=entry.handouts, read=lambda item: read_handout(archive, entry.key, item, paths),
         limit=limit, identifier=entry.identifier)
     return embed, files
 
@@ -271,6 +271,11 @@ class Publisher:
         self.repo, self.archive, self.current = repo, archive, current
         self.runtime = runtime or repo / ".runtime"
         self.status_lock = asyncio.Lock()
+        self.paths = {}
+
+    def present(self, key):
+        """Whether a release folder is still on disk, following a competition that was renamed."""
+        return has_challenge_folder(self.archive, key, self.paths)
 
     async def parent(self, anchor, event, known):
         guild = anchor.guild
@@ -343,7 +348,7 @@ class Publisher:
             if not isinstance(parent, discord.TextChannel):
                 raise
             msg = await parent.fetch_message(message_id)
-            if not has_challenge_folder(self.archive, entry.key):
+            if not self.present(entry.key):
                 raise ValueError("Challenge folder moved before thread creation")
             thread = await self.create_and_apply_rule(
                 parent, title(entry, status), message=msg, invoker=invoker,
@@ -359,7 +364,7 @@ class Publisher:
     async def apply_status_locked(self, parent, entry, status, *, invoker=None):
         ident = entry.identifier
         if True:
-            if not has_challenge_folder(self.archive, entry.key):
+            if not self.present(entry.key):
                 raise ValueError("This challenge folder has moved or disappeared. Open /ctf update again.")
             card = self.store.card(parent.id, ident)
             if not card or not card.message:
@@ -369,14 +374,14 @@ class Publisher:
             wanted = title(entry, status)
             closed = status != "unfinished"
             if thread.name != wanted or thread.archived != closed or thread.locked:
-                if not has_challenge_folder(self.archive, entry.key):
+                if not self.present(entry.key):
                     raise ValueError("Challenge folder moved during the status update")
                 await thread.edit(name=wanted, archived=closed, locked=False, reason="Challenge status update")
             self.store.checkpoint(parent.id, ident, applied=status)
         return thread.jump_url
 
     async def publish(self, parent, entry, *, invoker=None, auto_pull=True, enrollment=None):
-        if not has_challenge_folder(self.archive, entry.key):
+        if not self.present(entry.key):
             raise ValueError("Challenge folder has moved or disappeared")
         ident = entry.identifier
         card = self.store.card(parent.id, ident)
@@ -396,9 +401,9 @@ class Publisher:
         card = self.store.card(parent.id, ident)
         if card.signature != signature:
             embed, files = await asyncio.to_thread(card_payload, entry, self.repo, self.archive,
-                                                  parent.guild.filesize_limit, self.runtime)
+                                                  parent.guild.filesize_limit, self.runtime, self.paths)
             try:
-                if not has_challenge_folder(self.archive, entry.key):
+                if not self.present(entry.key):
                     raise ValueError("Challenge folder moved during publication")
                 if not card.message:
                     if isinstance(parent, discord.ForumChannel):

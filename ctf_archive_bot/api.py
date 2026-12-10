@@ -35,12 +35,13 @@ from .alarms import end_alarm
 from .contracts import (AlarmConfig, AlarmUpdate, BroadcastChannels, ChallengeThreadConfig,
                         ChannelConfig, DownloadConfig, MAX_ATTACHMENT_BYTES, MAX_CHALLENGE_BODY_BYTES,
                         MAX_README_BYTES, MessageConfig, Payload, PullConfig,
-                        ThreadMembersConfig, ThreadPullRuleConfig)
+                        ThreadMembersConfig, ThreadPullRuleConfig, WatcherHoldConfig)
 from .discord_sync import (active_auto_pull_rule, challenge_card, create_public_thread,
                            enroll_thread_members, thread_title)
 from .migrations import SCHEMA_VERSION
 from .pull import PullPlan, eta_seconds
 from .version import API_VERSION, VERSION_CODE, __version__
+from .watch import hold_state, record_hold
 
 DEFAULT_CODES = {400: "bad_request", 403: "forbidden", 404: "not_found", 405: "method_not_allowed",
                  409: "conflict", 411: "length_required", 413: "request_too_large",
@@ -230,6 +231,7 @@ def _health_snapshot(bot, authenticated):
                 "competition": str(raw.get("competition", "") or ""),
                 "channel_url": raw.get("channel_url") if authenticated else None,
                 "last_thread_scan": int(getattr(thread_status, "last_scan", 0) or 0),
+                "unbound": [str(name) for name in raw.get("unbound") or ()],
                 "unit": {"name": BOT_UNIT, "active": online}}
     if authenticated:
         snapshot["archive"] = raw.get("archive")
@@ -943,7 +945,17 @@ def create_app(bot):
                                     if job.kind in {"pull", "crawl"} and job.state in {"queued", "running"}),
                 "api_version": API_VERSION, "bot_version": __version__,
                 "version_code": VERSION_CODE, "threads": _thread_usage(bot),
+                "hold": hold_state(bot.store),
                 "snapshot": _health_snapshot(bot, authenticated)}
+
+    @api.get("/watcher/hold")
+    async def read_watcher_hold():
+        return hold_state(bot.store)
+
+    @api.post("/watcher/hold")
+    async def set_watcher_hold(config: WatcherHoldConfig):
+        record_hold(bot.store, config.hold, config.reason or "")
+        return hold_state(bot.store)
 
     @api.post("/pull", status_code=202)
     async def queue_pull(config: PullConfig):
