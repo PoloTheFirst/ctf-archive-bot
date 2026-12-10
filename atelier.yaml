@@ -36,3 +36,6 @@ versions:
     transform: bcm_version_code
 couplings: []
 links: []
+services:
+  github:
+    repo: PoloTheFirst/ctf-discord-tidy-bot
