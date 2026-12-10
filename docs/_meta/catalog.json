@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "fingerprint": "d2b88f9c93ef12741d7fe9b00c71062fbe143723ad4b563fbc26c8dc501ce535",
+  "fingerprint": "c9b38b9d8fb1d0a761478a790c06788448b4b9baa9aa11da2b133267320830fd",
   "files": [
     {
       "version": "current-source",
@@ -71,8 +71,8 @@
       "note": "Existing document preserved during BCM migration.",
       "path": "docs/ATELIER_STATUS.md",
       "originalPath": "docs/ATELIER_STATUS.md",
-      "sha256": "f395aad5c4de66b90c2bb4747574a37cd2cffda695674f64c9c96324e1c557ce",
-      "bytes": 355
+      "sha256": "7102e1b3f43bd9c9c747e98c4252276ef4f0e42c6a8be87022384a1c607f3665",
+      "bytes": 773
     },
     {
       "version": "current-source",
@@ -112,8 +112,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/_meta/status.json",
-      "sha256": "0c59617f3d385f91db37292aac1aa6bade0a8cc3458d581e03944ffc9af11a40",
-      "bytes": 1804
+      "sha256": "7bc97793d06fe8dd6a016ef786fafd21ce9a85af771ec2b93f2ac0503b3e676a",
+      "bytes": 2311
     },
     {
       "version": "current-source",
@@ -163,8 +163,8 @@
       "frozen": false,
       "note": "Maintained documentation/tooling",
       "path": "docs/maintainers/DELIVERY_PLAN.md",
-      "sha256": "5861eab5a92d10ceb1e76044b580c97adc4eb6ae4f8d069764a6bdbabd85ab04",
-      "bytes": 21643
+      "sha256": "c36966ae184a8ba94b383fe22513229ad4662287889746915b68d259c39a8e11",
+      "bytes": 22400
     },
     {
       "version": "current-source",
