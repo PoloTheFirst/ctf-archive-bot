@@ -1,4 +1,3 @@
-import asyncio
 import json
 import time
 import unittest
@@ -7,7 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-from ctf_archive_bot.alarms import (OFFSETS, AlarmScheduler, AlarmModal, parse_time, slugify)
+from ctf_archive_bot.alarms import OFFSETS, AlarmModal, AlarmScheduler, parse_time, slugify
 from ctf_archive_bot.state import Store
 
 UTC = 1767355200  # 2026-01-02 12:00 UTC
@@ -40,8 +39,12 @@ class AlarmSchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.channel = SimpleNamespace(send=AsyncMock())
         self.queue = SimpleNamespace(enqueue=AsyncMock(return_value="job1"))
         self.bot = SimpleNamespace(
-            store=self.store, get_channel=lambda _id: self.channel, get_guild=lambda _id: MagicMock(),
-            pulls=SimpleNamespace(queue=self.queue, resolve=MagicMock(return_value=[{"key": ("4-example", "misc", "a")}])),
+            store=self.store,
+            get_channel=lambda _id: self.channel,
+            get_guild=lambda _id: MagicMock(),
+            pulls=SimpleNamespace(
+                queue=self.queue, resolve=MagicMock(return_value=[{"key": ("4-example", "misc", "a")}])
+            ),
             settings=SimpleNamespace(feature=lambda name: name == "pull"),
         )
         self.alarms = SimpleNamespace(bot=self.bot)
@@ -49,8 +52,21 @@ class AlarmSchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.now = int(time.time())
 
     def alarm(self, offsets=(0,), auto_crawl=0, start_at=None):
-        self.store.add_alarm("alarm1", 1, 2, "4-example", "Example 2026", start_at or self.now + 5,
-                             None, None, json.dumps(list(offsets)), None, 0, auto_crawl, 7)
+        self.store.add_alarm(
+            "alarm1",
+            1,
+            2,
+            "4-example",
+            "Example 2026",
+            start_at or self.now + 5,
+            None,
+            None,
+            json.dumps(list(offsets)),
+            None,
+            0,
+            auto_crawl,
+            7,
+        )
 
     async def test_fires_each_reminder_once(self):
         self.alarm(offsets=(300, 0))

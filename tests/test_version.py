@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The shipped release identity must agree with every configured version."""
+
 import tomllib
 import unittest
 from pathlib import Path

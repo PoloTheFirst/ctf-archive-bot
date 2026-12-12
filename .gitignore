@@ -9,3 +9,12 @@ __pycache__/
 .worktrees/
 *.pem
 *.key
+
+# Keep local credentials and private prompt sources out of the index.
+.dev.vars*
+*.jks
+*.p12
+docs/prompts/local/
+!.env.example
+!.env.template
+!.dev.vars.example

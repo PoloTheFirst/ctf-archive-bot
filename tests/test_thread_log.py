@@ -1,6 +1,7 @@
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
+from typing import cast
 
 from ctf_archive_bot.thread_log import capture, render
 
@@ -19,7 +20,7 @@ def make_message(display_name, content, when, attachments=(), user_id=None):
 
 class ThreadLogRenderTests(unittest.TestCase):
     def test_300_messages_are_deterministic_and_chronological(self):
-        start = datetime(2026, 1, 2, 3, 4, tzinfo=timezone.utc)
+        start = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
         messages = [
             make_message(
                 f"user{index % 5}",
@@ -44,7 +45,7 @@ class ThreadLogRenderTests(unittest.TestCase):
         self.assertNotRegex(first, r"<@!?\d+>")
 
     def test_truncation_keeps_the_oldest_messages_and_records_the_cap(self):
-        base_time = datetime(2026, 1, 2, 3, 4, tzinfo=timezone.utc)
+        base_time = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
         messages = [
             make_message(f"user{index}", f"message {index}", base_time + timedelta(minutes=index))
             for index in range(5)
@@ -66,7 +67,7 @@ class ThreadLogRenderTests(unittest.TestCase):
         self.assertFalse(any(line.startswith("**") for line in empty.splitlines()))
 
     def test_mentions_are_replaced_and_raw_ids_are_not_emitted(self):
-        when = datetime(2026, 1, 2, 3, 4, tzinfo=timezone.utc)
+        when = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
         message = make_message(
             "Alice",
             "self <@123> and <@!123> other <@456> role <@&789> channel <#101112>",
@@ -94,7 +95,7 @@ class ThreadLogRenderTests(unittest.TestCase):
         self.assertIn("\\" + chr(96) + "code" + "\\" + chr(96), marked_output)
 
     def test_attachment_names_are_sanitised(self):
-        when = datetime(2026, 1, 2, 3, 4, tzinfo=timezone.utc)
+        when = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
         message = make_message(
             "Alice",
             "files",
@@ -115,9 +116,7 @@ class ThreadLogRenderTests(unittest.TestCase):
         self.assertNotIn("\\", output.replace("＼", ""))
 
     def test_timezone_normalisation_and_stable_order(self):
-        earlier = make_message(
-            "Eve", "earlier", datetime(2026, 1, 2, 2, 0, tzinfo=timezone.utc)
-        )
+        earlier = make_message("Eve", "earlier", datetime(2026, 1, 2, 2, 0, tzinfo=UTC))
         naive = make_message("Naive", "naive", datetime(2026, 1, 2, 3, 4))
         plus_two = make_message(
             "PlusTwo",
@@ -142,13 +141,13 @@ class ThreadLogRenderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             render([], limit=-1)
         with self.assertRaises(ValueError):
-            render([], limit="5")
+            render([], limit=cast(int, "5"))
 
 
 class ThreadLogCaptureTests(unittest.IsolatedAsyncioTestCase):
     async def test_capture_reads_oldest_first_and_handles_short_history(self):
         calls = {}
-        when = datetime(2026, 1, 2, 3, 4, tzinfo=timezone.utc)
+        when = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
         messages = [
             make_message("Alice", "one", when),
             make_message("Bob", "two", when + timedelta(minutes=1)),

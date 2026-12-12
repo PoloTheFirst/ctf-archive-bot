@@ -1,12 +1,25 @@
-
-import asyncio, hashlib, json, os, pathlib, sqlite3, tempfile, time, unittest
+import asyncio
+import hashlib
+import json
+import os
+import pathlib
+import sqlite3
+import tempfile
+import time
+import unittest
 from types import SimpleNamespace
-
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from ctf_archive_bot.downloads import DownloadForm, Downloads, sweep_packages
-from ctf_archive_bot.picker import Picker
 from ctf_archive_bot.state import Store
+
+
+def read_member(tar, name: str) -> bytes:
+    stream = tar.extractfile(name)
+    if stream is None:
+        raise AssertionError(f"missing regular archive member {name!r}")
+    with stream:
+        return stream.read()
 
 
 class FakePulls:
@@ -52,8 +65,9 @@ class DownloadTests(unittest.TestCase):
         artifact = pathlib.Path(job.artifact)
         self.assertTrue(artifact.is_file())
         import tarfile
+
         with tarfile.open(artifact) as tar:
-            manifest = json.loads(tar.extractfile(f"{self.key[0]}/manifest.json").read())
+            manifest = json.loads(read_member(tar, f"{self.key[0]}/manifest.json"))
         self.assertEqual([(c["category"], c["name"]) for c in manifest["challenges"]], [("Web", "Example")])
         self.assertEqual(manifest["scope"], "all")
         self.assertEqual(job.artifact_sha256, hashlib.sha256(artifact.read_bytes()).hexdigest())
@@ -61,10 +75,11 @@ class DownloadTests(unittest.TestCase):
 
     def test_the_console_can_request_a_package_end_to_end(self):
         from fastapi.testclient import TestClient
+
         from ctf_archive_bot.api import create_app
+
         self.store.db.close()
-        self.store.db = sqlite3.connect(str(self.root / "bot.sqlite3"), timeout=30,
-                                        check_same_thread=False)
+        self.store.db = sqlite3.connect(str(self.root / "bot.sqlite3"), timeout=30, check_same_thread=False)
         self.addCleanup(self.store.db.close)
         self.store.bind(1, self.key[0], 2)
         self.bot.guilds = [SimpleNamespace(id=1)]
@@ -73,8 +88,7 @@ class DownloadTests(unittest.TestCase):
         client = TestClient(create_app(self.bot))
         self.addCleanup(client.close)
         auth = {"Authorization": "Bearer secret"}
-        response = client.post("/api/v1/archives",
-                               json={"event": self.key[0], "scope": "all"}, headers=auth)
+        response = client.post("/api/v1/archives", json={"event": self.key[0], "scope": "all"}, headers=auth)
         self.assertEqual(response.status_code, 202)
         job_id = response.json()["job_id"]
         queued = self.store.job(job_id)
@@ -99,8 +113,9 @@ class DownloadTests(unittest.TestCase):
         job = self.store.job(job_id)
         self.assertEqual((job.state, job.total), ("done", 1))
         import tarfile
+
         with tarfile.open(job.artifact) as tar:
-            manifest = json.loads(tar.extractfile(f"{self.key[0]}/manifest.json").read())
+            manifest = json.loads(read_member(tar, f"{self.key[0]}/manifest.json"))
         self.assertEqual([(c["category"], c["name"]) for c in manifest["challenges"]], [("Web", "Example")])
 
     def test_announce_links_a_package_that_is_too_large_to_attach(self):
@@ -114,11 +129,13 @@ class DownloadTests(unittest.TestCase):
             return "https://example.test/package.tar.gz?signature=abc"
 
         self.bot.get_channel = lambda channel: Channel()
-        self.downloads.deliver = deliver
+        self.enterContext(patch.object(self.downloads, "deliver", new=deliver))
         destination = self.root / "package.tar.gz"
         destination.write_bytes(b"x")
         job = SimpleNamespace(id="abc123", channel=2)
-        asyncio.run(self.downloads.announce(job, destination, {"bytes": 900 * 1024 * 1024, "challenges": 11981}))
+        asyncio.run(
+            self.downloads.announce(job, destination, {"bytes": 900 * 1024 * 1024, "challenges": 11981})
+        )
         self.assertNotIn("file", sent)
         self.assertEqual(sent["view"].children[0].url, "https://example.test/package.tar.gz?signature=abc")
         fields = {field.name: field.value for field in sent["embed"].fields}
@@ -174,18 +191,24 @@ class DownloadTests(unittest.TestCase):
 
 class DownloadFormTests(unittest.TestCase):
     def build(self):
-        entries = {("10-test", "Web", "A"): SimpleNamespace(identifier="a"),
-                   ("10-test", "Pwn", "B"): SimpleNamespace(identifier="b"),
-                   ("11-other", "Web", "C"): SimpleNamespace(identifier="c")}
-        bot = SimpleNamespace(publisher=SimpleNamespace(current="10-test"), report_error=AsyncMock(),
-                              store=SimpleNamespace(channels=lambda guild: {}))
+        entries = {
+            ("10-test", "Web", "A"): SimpleNamespace(identifier="a"),
+            ("10-test", "Pwn", "B"): SimpleNamespace(identifier="b"),
+            ("11-other", "Web", "C"): SimpleNamespace(identifier="c"),
+        }
+        bot = SimpleNamespace(
+            publisher=SimpleNamespace(current="10-test"),
+            report_error=AsyncMock(),
+            store=SimpleNamespace(channels=lambda guild: {}),
+        )
         downloads = SimpleNamespace(bot=bot, enqueue=AsyncMock(return_value="job-1"))
         interaction = SimpleNamespace(user=SimpleNamespace(id=7))
         return DownloadForm(downloads, interaction, entries), downloads
 
     def edit(self):
-        return SimpleNamespace(response=SimpleNamespace(edit_message=AsyncMock()),
-                               guild=None, user=SimpleNamespace(id=7))
+        return SimpleNamespace(
+            response=SimpleNamespace(edit_message=AsyncMock()), guild=None, user=SimpleNamespace(id=7)
+        )
 
     def test_the_form_starts_on_the_current_competition_and_unfinished_scope(self):
         form, _ = self.build()
@@ -194,8 +217,7 @@ class DownloadFormTests(unittest.TestCase):
         self.assertEqual(chosen.value, "10-test")
         self.assertEqual([option.value for option in form.competition.options], ["11-other", "10-test"])
         self.assertEqual(form.package.label, "Package")
-        self.assertEqual([type(child).__name__ for child in form.children],
-                         ["Select", "Select", "Button"])
+        self.assertEqual([type(child).__name__ for child in form.children], ["Select", "Select", "Button"])
 
     def test_packaging_enqueues_the_chosen_scope(self):
         form, downloads = self.build()
@@ -211,8 +233,10 @@ class DownloadFormTests(unittest.TestCase):
         form.scope._values = ["challenge"]
         asyncio.run(form.pick_scope(interaction))
         self.assertIs(interaction.response.edit_message.await_args.kwargs["view"], form)
-        self.assertEqual([type(child).__name__ for child in form.children],
-                         ["Select", "Select", "Select", "Button", "Button"])
+        self.assertEqual(
+            [type(child).__name__ for child in form.children],
+            ["Select", "Select", "Select", "Button", "Button"],
+        )
         self.assertEqual([option.value for option in form.category.options], ["Pwn", "Web"])
         self.assertEqual(form.category_value, "Pwn")
         self.assertIsNone(form.challenge_value)
@@ -240,8 +264,9 @@ class DownloadFormTests(unittest.TestCase):
         form.render()
         interaction = SimpleNamespace(response=SimpleNamespace(send_message=AsyncMock()))
         asyncio.run(form.proceed(interaction))
-        downloads.enqueue.assert_awaited_once_with(interaction, "10-test", "challenge",
-                                                  ("10-test", "Pwn", "B"))
+        downloads.enqueue.assert_awaited_once_with(
+            interaction, "10-test", "challenge", ("10-test", "Pwn", "B")
+        )
 
     def test_the_challenge_scope_refuses_an_empty_pick(self):
         form, downloads = self.build()
@@ -260,10 +285,8 @@ class DownloadFormTests(unittest.TestCase):
         asyncio.run(form.leave_challenge(self.edit()))
         self.assertEqual(form.scope_value, "all")
         self.assertIsNone(form.challenge_value)
-        self.assertEqual([type(child).__name__ for child in form.children],
-                         ["Select", "Select", "Button"])
+        self.assertEqual([type(child).__name__ for child in form.children], ["Select", "Select", "Button"])
 
 
 if __name__ == "__main__":
     unittest.main()
-

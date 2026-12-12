@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 import time
 
@@ -22,14 +23,16 @@ class ThreadStatusSync:
 
     def tracked(self, channels):
         catalog = read_catalog(self.bot.settings.runtime / CATALOG, self.bot.first_number)
-        paths = {parent: {} for parent in channels.values()}
+        paths: dict[int, dict[str, tuple[str, str, str]]] = {parent: {} for parent in channels.values()}
         for key, entry in catalog.items():
             if key[0] in channels and has_challenge_folder(self.bot.archive, key, self.folders()):
                 paths[channels[key[0]]][entry.identifier] = key
         tracked = {}
         for parent, active in paths.items():
             messages = self.bot.store.tracked_threads(parent)
-            tracked[parent] = {message: active[ident] for message, ident in messages.items() if ident in active}
+            tracked[parent] = {
+                message: active[ident] for message, ident in messages.items() if ident in active
+            }
         return tracked
 
     async def observe(self, parent, thread_id, name, path):
@@ -46,22 +49,24 @@ class ThreadStatusSync:
             if not isinstance(thread, discord.Thread) or thread.parent_id != parent:
                 return
             current = marked_status(thread.name)
-            if not current or current == card.status or not has_challenge_folder(
-                    self.bot.archive, path, self.folders()):
+            if (
+                not current
+                or current == card.status
+                or not has_challenge_folder(self.bot.archive, path, self.folders())
+            ):
                 return
             # Only a confirmed flag may change status (D8). A hand edit is reverted and audited.
             get_channel = getattr(self.bot, "get_channel", lambda _id: None)
             channel = get_channel(parent)
             entry = read_catalog(self.bot.settings.runtime / CATALOG, self.bot.first_number).get(path)
-            self.bot.store.audit(0, "status.manual", "/".join(path),
-                                 "title changed without a confirmed flag")
+            self.bot.store.audit(0, "status.manual", "/".join(path), "title changed without a confirmed flag")
             if channel is not None and entry is not None:
                 await self.bot.publisher.apply_status_locked(channel, entry, card.status)
-                try:
-                    await thread.send("Status is set by /ctf submit. A manual rename does not record a solve, "
-                                      "so the previous title was restored.")
-                except discord.HTTPException:
-                    pass
+                with contextlib.suppress(discord.HTTPException):
+                    await thread.send(
+                        "Status is set by /ctf submit. A manual rename does not record a solve, "
+                        "so the previous title was restored."
+                    )
 
     async def scan(self, guild):
         store = self.bot.store

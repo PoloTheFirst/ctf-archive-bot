@@ -1,8 +1,11 @@
 """Append-only schema migrations keyed by PRAGMA user_version."""
+
 SCHEMA_VERSION = 6
 
 MIGRATIONS = (
-    (1, """
+    (
+        1,
+        """
         CREATE TABLE IF NOT EXISTS pull_presets (
             id INTEGER PRIMARY KEY,
             guild INTEGER NOT NULL,
@@ -50,8 +53,11 @@ MIGRATIONS = (
             finished_at INTEGER
         );
         CREATE INDEX IF NOT EXISTS archive_jobs_state ON archive_jobs(state, created_at);
-    """),
-    (2, """
+    """,
+    ),
+    (
+        2,
+        """
         CREATE TABLE IF NOT EXISTS submissions (
             id INTEGER PRIMARY KEY,
             parent INTEGER NOT NULL,
@@ -102,15 +108,24 @@ MIGRATIONS = (
             detail TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS audit_subject ON audit(subject, at);
-    """),
-    (3, """
+    """,
+    ),
+    (
+        3,
+        """
         ALTER TABLE archive_jobs ADD COLUMN artifact_sha256 TEXT;
         ALTER TABLE archive_jobs ADD COLUMN artifact_bytes INTEGER;
-    """),
-    (4, """
+    """,
+    ),
+    (
+        4,
+        """
         CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    """),
-    (5, """
+    """,
+    ),
+    (
+        5,
+        """
         CREATE TABLE IF NOT EXISTS thread_pull_rules (
             guild INTEGER NOT NULL,
             channel INTEGER NOT NULL,
@@ -131,8 +146,11 @@ MIGRATIONS = (
             created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS thread_pull_events_guild ON thread_pull_events(guild, id);
-    """),
-    (6, """
+    """,
+    ),
+    (
+        6,
+        """
         CREATE TABLE IF NOT EXISTS competition_alias (
             guild INTEGER NOT NULL,
             folder TEXT NOT NULL,
@@ -140,7 +158,8 @@ MIGRATIONS = (
             created_at INTEGER NOT NULL,
             PRIMARY KEY(guild, folder)
         );
-    """),
+    """,
+    ),
 )
 
 BASELINE = """
@@ -164,15 +183,15 @@ BASELINE = """
 
 def bootstrap(connection):
     """Create the 1.0.x tables so a fresh database and an old one share a baseline."""
-    seeded = connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE name='watch_delivery'").fetchone()
+    seeded = connection.execute("SELECT 1 FROM sqlite_master WHERE name='watch_delivery'").fetchone()
     connection.executescript(BASELINE)
     if not seeded:
         # Seed only the threads published before the watcher was installed.
         with connection:
             connection.execute(
                 "INSERT INTO watch_delivery SELECT parent,key,'baseline' FROM cards "
-                "WHERE signature<>'' AND message IS NOT NULL")
+                "WHERE signature<>'' AND message IS NOT NULL"
+            )
 
 
 def migrate(connection):

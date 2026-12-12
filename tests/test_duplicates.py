@@ -28,22 +28,30 @@ def real_shape():
 
 class DuplicateTests(unittest.TestCase):
     def test_no_duplicates_reports_nothing(self):
-        entries = {("3-glacierctf", "rev", "One"): entry(("3-glacierctf", "rev", "One")),
-                   ("3-glacierctf", "pwn", "Two"): entry(("3-glacierctf", "pwn", "Two"))}
+        entries = {
+            ("3-glacierctf", "rev", "One"): entry(("3-glacierctf", "rev", "One")),
+            ("3-glacierctf", "pwn", "Two"): entry(("3-glacierctf", "pwn", "Two")),
+        }
         self.assertEqual(groups(entries), {})
         self.assertEqual(report(entries), [])
         self.assertEqual(collapse(entries), entries)
 
     def test_real_two_collision_shape(self):
         entries = real_shape()
-        self.assertEqual(groups(entries), {
-            ("4-bi0sCTF", "the_assailant"): (ASS, ASS_ALT),
-            ("4-bi0sCTF", "zero_hour"): (ZH, ZH_ALT),
-        })
-        self.assertEqual(report(entries), [
-            "4-bi0sCTF/The_Assailant: keep dfir, also forensics",
-            "4-bi0sCTF/Zero_Hour: keep dfir, also forensics",
-        ])
+        self.assertEqual(
+            groups(entries),
+            {
+                ("4-bi0sCTF", "the_assailant"): (ASS, ASS_ALT),
+                ("4-bi0sCTF", "zero_hour"): (ZH, ZH_ALT),
+            },
+        )
+        self.assertEqual(
+            report(entries),
+            [
+                "4-bi0sCTF/The_Assailant: keep dfir, also forensics",
+                "4-bi0sCTF/Zero_Hour: keep dfir, also forensics",
+            ],
+        )
 
     def test_handout_preference_beats_category(self):
         plain = ("4-bi0sCTF", "dfir", "Split")
@@ -64,8 +72,7 @@ class DuplicateTests(unittest.TestCase):
         expected = (groups(entries), report(entries), list(collapse(entries)))
         for shuffled in itertools.permutations(entries.items()):
             candidate = dict(shuffled)
-            self.assertEqual((groups(candidate), report(candidate), list(collapse(candidate))),
-                             expected)
+            self.assertEqual((groups(candidate), report(candidate), list(collapse(candidate))), expected)
 
     def test_collapse_drops_only_losers_and_keeps_winners(self):
         entries = real_shape()
@@ -79,22 +86,40 @@ class DuplicateTests(unittest.TestCase):
     def test_cli_reports_duplicates(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "catalog.json"
-            path.write_text(json.dumps({"version": 1, "challenges": [
-                {"key": list(ASS), "prompt_sha256": ZERO, "handouts": []},
-                {"key": list(ASS_ALT), "prompt_sha256": ZERO,
-                 "handouts": [{"name": "a.zip", "size": 1, "sha256": ZERO}]},
-            ]}), encoding="utf-8")
+            path.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "challenges": [
+                            {"key": list(ASS), "prompt_sha256": ZERO, "handouts": []},
+                            {
+                                "key": list(ASS_ALT),
+                                "prompt_sha256": ZERO,
+                                "handouts": [{"name": "a.zip", "size": 1, "sha256": ZERO}],
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
             result = self.run_cli(path)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.strip(),
-                             "4-bi0sCTF/The_Assailant: keep forensics, also dfir")
+            self.assertEqual(result.stdout.strip(), "4-bi0sCTF/The_Assailant: keep forensics, also dfir")
 
     def test_cli_without_duplicates_exits_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "catalog.json"
-            path.write_text(json.dumps({"version": 1, "challenges": [
-                {"key": list(SOLO), "prompt_sha256": ZERO, "handouts": []},
-            ]}), encoding="utf-8")
+            path.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "challenges": [
+                            {"key": list(SOLO), "prompt_sha256": ZERO, "handouts": []},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
             result = self.run_cli(path)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), "no duplicate challenges")
@@ -106,9 +131,12 @@ class DuplicateTests(unittest.TestCase):
             self.assertIn("catalog not found", result.stderr)
 
     def run_cli(self, catalog):
-        return subprocess.run([sys.executable, str(ROOT / "tools/duplicates.py"),
-                               "--catalog", str(catalog)],
-                              cwd=ROOT, text=True, capture_output=True)
+        return subprocess.run(  # noqa: S603  # The test invokes a local project tool via the current interpreter.
+            [sys.executable, str(ROOT / "tools/duplicates.py"), "--catalog", str(catalog)],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+        )
 
 
 if __name__ == "__main__":

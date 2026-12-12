@@ -7,23 +7,24 @@ runtime Store, and Discord's HTTP API only. It never starts the bot, opens a
 gateway, calls the Control API, deletes the sample, or retries enrollment.
 The starter message disables mentions and the thread name rejects @.
 """
+
 import argparse
 import asyncio
 import json
 import sqlite3
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import discord
+import discord  # noqa: E402  # Resolve project modules after initializing the checkout path.
 
-from ctf_archive_bot.config import ConfigError, load
-from ctf_archive_bot.discord_sync import Publisher, marked_status
-from ctf_archive_bot.state import Store
+from ctf_archive_bot.config import ConfigError, load  # noqa: E402  # Resolve project modules after initializing the checkout path.
+from ctf_archive_bot.discord_sync import Publisher, marked_status  # noqa: E402  # Resolve project modules after initializing the checkout path.
+from ctf_archive_bot.state import Store  # noqa: E402  # Resolve project modules after initializing the checkout path.
 
 PROBE_TEXT = "One-off thread probe; no action required."
 
@@ -33,20 +34,30 @@ class ProbeError(RuntimeError):
 
 
 def parser():
-    probe = argparse.ArgumentParser(description=__doc__,
-                                    formatter_class=argparse.RawDescriptionHelpFormatter)
-    probe.add_argument("--channel", type=int, required=True,
-                       help="text or forum channel id whose saved rule should be exercised")
+    probe = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    probe.add_argument(
+        "--channel",
+        type=int,
+        required=True,
+        help="text or forum channel id whose saved rule should be exercised",
+    )
     probe.add_argument("--name", help="thread name (default: probe-<UTC timestamp>)")
-    probe.add_argument("--confirm", action="store_true",
-                       help="actually use the Discord HTTP API; without this the probe is a dry run")
-    probe.add_argument("--repo", type=Path, default=ROOT,
-                       help="deployment checkout whose .env and runtime DB provide the token and rule")
+    probe.add_argument(
+        "--confirm",
+        action="store_true",
+        help="actually use the Discord HTTP API; without this the probe is a dry run",
+    )
+    probe.add_argument(
+        "--repo",
+        type=Path,
+        default=ROOT,
+        help="deployment checkout whose .env and runtime DB provide the token and rule",
+    )
     return probe
 
 
 def thread_name(args):
-    name = args.name or f"probe-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
+    name = args.name or f"probe-{datetime.now(UTC):%Y%m%d-%H%M%S}"
     name = name.strip()
     if not name:
         raise ProbeError("thread name cannot be empty")
@@ -62,10 +73,12 @@ def thread_name(args):
 def permissions(channel, member):
     allowed = channel.permissions_for(member)
     missing = []
-    for name, label in (("view_channel", "View Channel"),
-                        ("create_public_threads", "Create Public Threads"),
-                        ("send_messages", "Send Messages"),
-                        ("manage_threads", "Manage Threads")):
+    for name, label in (
+        ("view_channel", "View Channel"),
+        ("create_public_threads", "Create Public Threads"),
+        ("send_messages", "Send Messages"),
+        ("manage_threads", "Manage Threads"),
+    ):
         if not getattr(allowed, name, False):
             missing.append(label)
     if missing:
@@ -130,18 +143,21 @@ async def run_probe(client, store, settings, args):
     permissions(channel, await bot_member(client, guild))
     rule, targets = saved_rule(store, guild.id, channel.id)
 
-    publisher = Publisher(client, store, settings.repo, settings.archive,
-                          settings.current or "probe")
+    publisher = Publisher(client, store, settings.repo, settings.archive, settings.current or "probe")
     starter = None
     if isinstance(channel, discord.TextChannel):
-        starter = await channel.send(PROBE_TEXT,
-                                     allowed_mentions=discord.AllowedMentions.none(),
-                                     suppress_embeds=True)
+        starter = await channel.send(
+            PROBE_TEXT, allowed_mentions=discord.AllowedMentions.none(), suppress_embeds=True
+        )
     embed = discord.Embed(title="Thread probe", description=PROBE_TEXT)
     thread = await publisher.create_and_apply_rule(
-        channel, args.name, message=starter,
+        channel,
+        args.name,
+        message=starter,
         embed=embed if isinstance(channel, discord.ForumChannel) else None,
-        invoker=None, auto_pull=True)
+        invoker=None,
+        auto_pull=True,
+    )
 
     result = {
         "confirmed": True,
@@ -153,9 +169,11 @@ async def run_probe(client, store, settings, args):
         "archived": bool(thread.archived),
         "mentions": "disabled",
         "left_active": True,
-        "rule": {"enabled": bool(rule.enabled),
-                 "include_invoker": bool(rule.include_invoker),
-                 "member_ids": [str(item) for item in targets]},
+        "rule": {
+            "enabled": bool(rule.enabled),
+            "include_invoker": bool(rule.include_invoker),
+            "member_ids": [str(item) for item in targets],
+        },
         "starter_message_id": str(starter.id) if starter is not None else None,
         "url": getattr(thread, "jump_url", None),
     }
@@ -185,14 +203,24 @@ async def run_probe(client, store, settings, args):
     except (discord.HTTPException, discord.ClientException) as exc:
         errors.append(f"active_threads failed: {type(exc).__name__}: {exc}")
 
-    event = next((item for item in store.recent_thread_pulls(guild.id, limit=50)
-                  if int(item.thread) == int(thread.id)), None)
+    event = next(
+        (
+            item
+            for item in store.recent_thread_pulls(guild.id, limit=50)
+            if int(item.thread) == int(thread.id)
+        ),
+        None,
+    )
     if event is None:
         errors.append("no thread_pull_events row was recorded for the sample thread")
     else:
         failed = json.loads(event.failed or "[]")
-        result["telemetry"] = {"added": event.added, "skipped": event.skipped,
-                               "failed": failed, "created_at": event.created_at}
+        result["telemetry"] = {
+            "added": event.added,
+            "skipped": event.skipped,
+            "failed": failed,
+            "created_at": event.created_at,
+        }
         if failed:
             errors.append("the saved rule recorded failed member additions")
 
@@ -207,8 +235,10 @@ async def probe(args):
     if not settings.bot_credential:
         raise ConfigError("set CTF_ARCHIVE_BOT_TOKEN (or the legacy DISCORD_BOT_TOKEN) in .env")
     if not settings.db_path.is_file():
-        raise ProbeError(f"runtime database not found at {settings.db_path}; "
-                         "point --repo at the deployment checkout or set CTF_ARCHIVE_BOT_RUNTIME")
+        raise ProbeError(
+            f"runtime database not found at {settings.db_path}; "
+            "point --repo at the deployment checkout or set CTF_ARCHIVE_BOT_RUNTIME"
+        )
     store = Store(str(settings.db_path))
     client = None
     try:
@@ -228,20 +258,24 @@ def main(argv=None):
         print(f"{parser().prog}: {exc}", file=sys.stderr)
         return 2
     if not args.confirm:
-        print(json.dumps({
-            "confirmed": False,
-            "channel_id": str(args.channel),
-            "name": args.name,
-            "mode": "saved-rule http-only",
-            "mentions": "disabled",
-            "left_active": True,
-            "note": "requires --confirm and an enabled saved auto-pull rule in the runtime DB",
-        }, indent=2))
+        print(
+            json.dumps(
+                {
+                    "confirmed": False,
+                    "channel_id": str(args.channel),
+                    "name": args.name,
+                    "mode": "saved-rule http-only",
+                    "mentions": "disabled",
+                    "left_active": True,
+                    "note": "requires --confirm and an enabled saved auto-pull rule in the runtime DB",
+                },
+                indent=2,
+            )
+        )
         return 0
     try:
         result = asyncio.run(probe(args))
-    except (ConfigError, ProbeError, discord.DiscordException, OSError, ValueError,
-            sqlite3.Error) as exc:
+    except (ConfigError, ProbeError, discord.DiscordException, OSError, ValueError, sqlite3.Error) as exc:
         print(f"{parser().prog}: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2))

@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import logging
 import math
@@ -9,8 +10,15 @@ from discord import app_commands
 
 from .alarms import Alarms, alarm_embed
 from .archive import atomic_write, challenge_id, competition_order, has_challenge_folder, read_catalog
-from .discord_sync import (CHANNEL_TYPES, Publisher, active_auto_pull_rule, clip, enroll_members, marked_status,
-                           pull_selected_members)
+from .discord_sync import (
+    CHANNEL_TYPES,
+    Publisher,
+    active_auto_pull_rule,
+    clip,
+    enroll_members,
+    marked_status,
+    pull_selected_members,
+)
 from .downloads import Downloads
 from .duplicates import collapse
 from .picker import Picker
@@ -29,14 +37,21 @@ THREAD_CREATE_SETTLE = 1.5
 class Bot(discord.Client):
     def __init__(self, settings):
         repo, archive, channel_id = settings.repo, settings.archive, settings.channel_id
-        current, remote, branch, publish = settings.current, settings.remote, settings.branch, settings.publish
+        current, remote, branch, publish = (
+            settings.current,
+            settings.remote,
+            settings.branch,
+            settings.publish,
+        )
         first_number = settings.first_number
         self.settings = settings
         self.bot_credential = settings.bot_credential
         intents = discord.Intents.none()
         intents.guilds = True
         intents.members = True
-        super().__init__(intents=intents, chunk_guilds_at_startup=False, allowed_mentions=discord.AllowedMentions.none())
+        super().__init__(
+            intents=intents, chunk_guilds_at_startup=False, allowed_mentions=discord.AllowedMentions.none()
+        )
         self.repo, self.archive, self.anchor_id = repo, archive, channel_id
         self.first_number = first_number
         self.remote, self.branch, self.publish_catalog = remote, branch, publish
@@ -62,21 +77,33 @@ class Bot(discord.Client):
         self.store.bind(anchor.guild.id, self.publisher.current, anchor.id)
         self.register(anchor.guild)
         await self.tree.sync(guild=anchor.guild)
-        self.background = [asyncio.create_task(self.watcher.run()), asyncio.create_task(self.heartbeat()),
-                           asyncio.create_task(self.thread_status.run(anchor.guild.id)),
-                           self.pulls.queue.start(),
-                           asyncio.create_task(self.alarms.scheduler.run()),
-                           self.downloads.start()]
+        self.background = [
+            asyncio.create_task(self.watcher.run()),
+            asyncio.create_task(self.heartbeat()),
+            asyncio.create_task(self.thread_status.run(anchor.guild.id)),
+            self.pulls.queue.start(),
+            asyncio.create_task(self.alarms.scheduler.run()),
+            self.downloads.start(),
+        ]
         await self.start_api()
+
     def register(self, guild):
         group = app_commands.Group(name="ctf", description="Competition challenge archive")
-        group.command(name="refresh", description="Compare the archive with the catalog and publish challenges")(self.refresh)
-        group.command(name="status", description="Check the bot connection, archive watcher and latest scans")(self.show_status)
-        group.command(name="update", description="Choose a competition, category and challenge")(self.update_challenge)
+        group.command(
+            name="refresh", description="Compare the archive with the catalog and publish challenges"
+        )(self.refresh)
+        group.command(
+            name="status", description="Check the bot connection, archive watcher and latest scans"
+        )(self.show_status)
+        group.command(name="update", description="Choose a competition, category and challenge")(
+            self.update_challenge
+        )
         group.command(name="submit", description="Submit the flag that solved a challenge")(self.submit_flag)
         writeup = app_commands.Group(name="writeup", description="Write-ups for archived challenges")
         writeup.command(name="add", description="Post a write-up for a challenge")(self.add_writeup)
-        writeup.command(name="accept", description="Copy a write-up into the archive folder")(self.accept_writeup)
+        writeup.command(name="accept", description="Copy a write-up into the archive folder")(
+            self.accept_writeup
+        )
         writeup.command(name="reject", description="Discard a posted write-up")(self.reject_writeup)
         group.add_command(writeup)
         flag = app_commands.Group(name="flag", description="Manage recorded flags")
@@ -107,13 +134,17 @@ class Bot(discord.Client):
             return
         try:
             import uvicorn
+
             from .api import create_app
         except ImportError:
             log.warning("The Control API needs fastapi and uvicorn; install the api extras")
             return
         try:
-            server = uvicorn.Server(uvicorn.Config(create_app(self), host=settings.api_host,
-                                                   port=settings.api_port, log_level="warning"))
+            server = uvicorn.Server(
+                uvicorn.Config(
+                    create_app(self), host=settings.api_host, port=settings.api_port, log_level="warning"
+                )
+            )
         except OSError:
             log.exception("The Control API cannot bind %s:%s", settings.api_host, settings.api_port)
             return
@@ -175,24 +206,26 @@ class Bot(discord.Client):
         click within three seconds, which is what an expired menu, a restart or
         a stale message looks like to a member.
         """
-        if interaction.type not in (discord.InteractionType.component,
-                                    discord.InteractionType.modal_submit):
+        if interaction.type not in (discord.InteractionType.component, discord.InteractionType.modal_submit):
             return
         await asyncio.sleep(UNCLAIMED_GRACE)
         if interaction.response.is_done():
             return
         message = getattr(interaction, "message", None)
-        log.warning("Nothing handled a %s interaction on message %s",
-                    interaction.type.name, getattr(message, "id", None))
-        try:
-            await interaction.response.send_message("That menu is out of date. Run the command again for a fresh one.",
-                                                    ephemeral=True)
-        except discord.HTTPException:
-            pass
+        log.warning(
+            "Nothing handled a %s interaction on message %s",
+            interaction.type.name,
+            getattr(message, "id", None),
+        )
+        with contextlib.suppress(discord.HTTPException):
+            await interaction.response.send_message(
+                "That menu is out of date. Run the command again for a fresh one.", ephemeral=True
+            )
 
     def write_health(self):
-        raw = json.dumps(dict(self.watcher.snapshot(), last_thread_scan=self.thread_status.last_scan),
-                         ensure_ascii=False).encode()
+        raw = json.dumps(
+            dict(self.watcher.snapshot(), last_thread_scan=self.thread_status.last_scan), ensure_ascii=False
+        ).encode()
         atomic_write(self.settings.runtime / "health.json", raw)
 
     async def heartbeat(self):
@@ -207,14 +240,19 @@ class Bot(discord.Client):
         watch = self.watcher
         latency = f" · {round(self.latency * 1000)} ms" if math.isfinite(self.latency) else ""
         last = f"<t:{watch.last_scan}:R>" if watch.last_scan else "starting up"
-        embed = discord.Embed(title="CTF Archive Bot · Online", colour=discord.Colour.green(),
-                              description=f"Connected to Discord{latency}")
+        embed = discord.Embed(
+            title="CTF Archive Bot · Online",
+            colour=discord.Colour.green(),
+            description=f"Connected to Discord{latency}",
+        )
         embed.add_field(name="Competition", value=self.publisher.current)
         embed.add_field(name="Archive watcher", value=watch.state[:1024])
         embed.add_field(name="Pending challenges", value=str(watch.pending))
         embed.add_field(name="Last archive scan", value=last)
         scanned = self.thread_status.last_scan
-        embed.add_field(name="Last thread status scan", value=f"<t:{scanned}:R>" if scanned else "starting up")
+        embed.add_field(
+            name="Last thread status scan", value=f"<t:{scanned}:R>" if scanned else "starting up"
+        )
         if self.user:
             embed.set_thumbnail(url=self.user.display_avatar.url)
         await interaction.response.send_message(embed=embed, ephemeral=True)
@@ -236,13 +274,20 @@ class Bot(discord.Client):
         available = self.available(interaction)
         catalog = read_catalog(self.settings.runtime / CATALOG, self.first_number)
         paths = getattr(getattr(self, "publisher", None), "paths", None)
-        return collapse({k: v for k, v in catalog.items()
-                         if k[0] in available and has_challenge_folder(self.archive, k, paths)})
+        return collapse(
+            {
+                k: v
+                for k, v in catalog.items()
+                if k[0] in available and has_challenge_folder(self.archive, k, paths)
+            }
+        )
 
     async def open_picker(self, interaction, on_pick=None):
         entries = self.challenge_entries(interaction)
         if not entries:
-            await interaction.response.send_message("No catalogued challenges are available to you.", ephemeral=True)
+            await interaction.response.send_message(
+                "No catalogued challenges are available to you.", ephemeral=True
+            )
             return
         picker = Picker(self, interaction, entries, on_pick)
         await interaction.response.send_message(picker.content(), view=picker, ephemeral=True)
@@ -250,12 +295,12 @@ class Bot(discord.Client):
     async def update_challenge(self, interaction: discord.Interaction):
         entries = self.challenge_entries(interaction)
         if not entries:
-            await interaction.response.send_message("No challenges available. A server manager can run /ctf refresh.",
-                                                    ephemeral=True)
+            await interaction.response.send_message(
+                "No challenges available. A server manager can run /ctf refresh.", ephemeral=True
+            )
             return
         picker = Picker(self, interaction, entries)
         await interaction.response.send_message(picker.content(), view=picker, ephemeral=True)
-
 
     # --- pull ----------------------------------------------------------
     async def pull(self, interaction, preset: str | None = None):
@@ -263,14 +308,18 @@ class Bot(discord.Client):
 
     async def preset_autocomplete(self, interaction, current):
         presets = self.pulls.presets(interaction.guild_id)
-        return [app_commands.Choice(name=clip(name, 100), value=name)
-                for name in presets if current.casefold() in name.casefold()][:25]
+        return [
+            app_commands.Choice(name=clip(name, 100), value=name)
+            for name in presets
+            if current.casefold() in name.casefold()
+        ][:25]
 
     async def list_presets(self, interaction):
         presets = self.pulls.presets(interaction.guild_id)
         if not presets:
-            await interaction.response.send_message("No pull presets saved for this competition.",
-                                                    ephemeral=True)
+            await interaction.response.send_message(
+                "No pull presets saved for this competition.", ephemeral=True
+            )
             return
         lines = []
         for preset in presets.values():
@@ -279,8 +328,9 @@ class Bot(discord.Client):
             except ValueError:
                 lines.append(f"· {preset.name} (unreadable)")
                 continue
-            lines.append(f"· {preset.name} · {SCOPES[plan.scope]} · {MODES[plan.mode]} · "
-                         f"{', '.join(plan.categories)}")
+            lines.append(
+                f"· {preset.name} · {SCOPES[plan.scope]} · {MODES[plan.mode]} · {', '.join(plan.categories)}"
+            )
         await interaction.response.send_message("\n".join(lines)[:1900], ephemeral=True)
 
     async def delete_preset(self, interaction, name: str):
@@ -299,30 +349,40 @@ class Bot(discord.Client):
         lines = []
         for job in jobs:
             stamp = f"<t:{job.created_at}:R>"
-            lines.append(f"· {job.id} · {job.kind} · {job.state} · {job.progress}/{job.total} · {stamp}"
-                         + (f" · {job.error}" if job.error else ""))
+            lines.append(
+                f"· {job.id} · {job.kind} · {job.state} · {job.progress}/{job.total} · {stamp}"
+                + (f" · {job.error}" if job.error else "")
+            )
         await interaction.response.send_message("\n".join(lines)[:1900], ephemeral=True)
 
     async def set_alarm(self, interaction, event: str = ""):
         if not self.manager(interaction):
-            await interaction.response.send_message("You need Manage Server or Manage Threads.", ephemeral=True)
+            await interaction.response.send_message(
+                "You need Manage Server or Manage Threads.", ephemeral=True
+            )
             return
         await self.alarms.open_modal(interaction, event)
 
     async def list_alarms(self, interaction):
         if not self.manager(interaction):
-            await interaction.response.send_message("You need Manage Server or Manage Threads.", ephemeral=True)
+            await interaction.response.send_message(
+                "You need Manage Server or Manage Threads.", ephemeral=True
+            )
             return
         rows = self.alarms.list(interaction.guild_id)
         if not rows:
             await interaction.response.send_message("No active alarms.", ephemeral=True)
             return
-        lines = [f"{row.id} · {row.event_name} · {alarm_embed(row).description.splitlines()[0]}" for row in rows]
+        lines = [
+            f"{row.id} · {row.event_name} · {alarm_embed(row).description.splitlines()[0]}" for row in rows
+        ]
         await interaction.response.send_message("\n".join(lines)[:1900], ephemeral=True)
 
     async def cancel_alarm(self, interaction, alarm_id: str):
         if not self.manager(interaction):
-            await interaction.response.send_message("You need Manage Server or Manage Threads.", ephemeral=True)
+            await interaction.response.send_message(
+                "You need Manage Server or Manage Threads.", ephemeral=True
+            )
             return
         try:
             changed = self.alarms.cancel(interaction.guild_id, alarm_id.strip(), interaction.user.id)
@@ -330,19 +390,27 @@ class Bot(discord.Client):
             await interaction.response.send_message(str(error), ephemeral=True)
             return
         await interaction.response.send_message(
-            f"Alarm {alarm_id} cancelled." if changed else "Alarm was not active.", ephemeral=True)
+            f"Alarm {alarm_id} cancelled." if changed else "Alarm was not active.", ephemeral=True
+        )
 
     async def download(self, interaction):
         if not self.manager(interaction):
-            await interaction.response.send_message("You need Manage Server or Manage Threads.", ephemeral=True)
+            await interaction.response.send_message(
+                "You need Manage Server or Manage Threads.", ephemeral=True
+            )
             return
         await self.downloads.open(interaction)
 
     # --- submissions ---------------------------------------------------
     def manager(self, interaction):
-        return bool(interaction.guild and isinstance(interaction.user, discord.Member)
-                    and (interaction.user.guild_permissions.manage_guild
-                         or interaction.user.guild_permissions.manage_threads))
+        return bool(
+            interaction.guild
+            and isinstance(interaction.user, discord.Member)
+            and (
+                interaction.user.guild_permissions.manage_guild
+                or interaction.user.guild_permissions.manage_threads
+            )
+        )
 
     async def submit_flag(self, interaction):
         await self.open_picker(interaction)
@@ -361,7 +429,7 @@ class Bot(discord.Client):
             return
         await interaction.response.send_modal(WriteupModal(self.submissions, entry, parent))
 
-    async def accept_writeup(self, interaction, writeup_id: int = None):
+    async def accept_writeup(self, interaction, writeup_id: int | None = None):
         if not self.manager(interaction):
             await interaction.response.send_message("Manage Server permission is required.", ephemeral=True)
             return
@@ -383,7 +451,7 @@ class Bot(discord.Client):
             return
         await interaction.followup.send(f"Write-up {writeup_id} archived under {path}.", ephemeral=True)
 
-    async def reject_writeup(self, interaction, writeup_id: int = None):
+    async def reject_writeup(self, interaction, writeup_id: int | None = None):
         if not self.manager(interaction):
             await interaction.response.send_message("Manage Server permission is required.", ephemeral=True)
             return
@@ -399,7 +467,9 @@ class Bot(discord.Client):
     async def choose_writeup(self, interaction, key, action):
         records = self.store.pending_writeups(challenge_id(key))
         if not records:
-            await interaction.response.send_message(f"No posted write-ups are waiting for {key[2]}.", ephemeral=True)
+            await interaction.response.send_message(
+                f"No posted write-ups are waiting for {key[2]}.", ephemeral=True
+            )
             return
         view = WriteupChoice(self, interaction, key, records, action)
         await interaction.response.send_message(view.content(), view=view, ephemeral=True)
@@ -417,6 +487,7 @@ class Bot(discord.Client):
             await interaction.followup.send("That write-up is not waiting for review.", ephemeral=True)
             return
         import shutil
+
         shutil.rmtree(self.settings.runtime / "inbox" / str(writeup_id), ignore_errors=True)
         self.store.settle_writeup(writeup_id, "rejected", None, interaction.user.id)
         self.store.audit(interaction.user.id, "writeup.reject", f"writeup:{writeup_id}", "")
@@ -469,27 +540,47 @@ class Bot(discord.Client):
         async with self.work:
             link = await self.publisher.apply_status(parent, entry, state, invoker=interaction.user.id)
         self.store.audit(interaction.user.id, "status.mark", entry.identifier, state)
-        await interaction.followup.send(f"Marked {STATES[state][0]}. [Open the thread]({link})", ephemeral=True)
+        await interaction.followup.send(
+            f"Marked {STATES[state][0]}. [Open the thread]({link})", ephemeral=True
+        )
 
     async def sync_now(self):
         """Run one reconcile pass in a worker thread and return its summary."""
         async with self.work:
-            return await asyncio.to_thread(reconcile, self.repo, self.archive, self.remote, self.branch,
-                                           self.publish_catalog, self.first_number, self.settings.runtime)
+            return await asyncio.to_thread(
+                reconcile,
+                self.repo,
+                self.archive,
+                self.remote,
+                self.branch,
+                self.publish_catalog,
+                self.first_number,
+                self.settings.runtime,
+            )
 
     async def refresh(self, interaction: discord.Interaction):
         if not interaction.user.guild_permissions.manage_guild:
-            await interaction.response.send_message("Manage Server permission is required to refresh.", ephemeral=True)
+            await interaction.response.send_message(
+                "Manage Server permission is required to refresh.", ephemeral=True
+            )
             return
         if self.work.locked():
-            await interaction.response.send_message("An archive update is already running. Try again shortly.",
-                                                    ephemeral=True)
+            await interaction.response.send_message(
+                "An archive update is already running. Try again shortly.", ephemeral=True
+            )
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with self.work:
-            result = await asyncio.to_thread(reconcile, self.repo, self.archive, self.remote, self.branch,
-                                             self.publish_catalog, self.first_number)
-            counts = Counter()
+            result = await asyncio.to_thread(
+                reconcile,
+                self.repo,
+                self.archive,
+                self.remote,
+                self.branch,
+                self.publish_catalog,
+                self.first_number,
+            )
+            counts: Counter[str] = Counter()
             failures = []
             anchor = self.get_channel(self.anchor_id)
             if not isinstance(anchor, CHANNEL_TYPES) or anchor.guild.id != interaction.guild_id:
@@ -508,9 +599,12 @@ class Bot(discord.Client):
                     if key[0] != event:
                         continue
                     try:
-                        pulled = []
-                        counts[await self.publisher.publish(parent, entry, invoker=interaction.user.id,
-                                                           enrollment=pulled)] += 1
+                        pulled: list[tuple[int, int, list[int]] | None] = []
+                        counts[
+                            await self.publisher.publish(
+                                parent, entry, invoker=interaction.user.id, enrollment=pulled
+                            )
+                        ] += 1
                         card = self.store.card(parent.id, entry.identifier)
                         if card.status == "unfinished":
                             enrollment.append((parent, card.message, key, pulled))
@@ -518,8 +612,9 @@ class Bot(discord.Client):
                         failures.append(f"{'/'.join(key)} ({type(exc).__name__})")
                         log.exception("Cannot publish %s", key)
             if enrollment:
-                await interaction.edit_original_response(content=(
-                    f"{len(enrollment)} challenge threads ready. Checking server membership…"))
+                await interaction.edit_original_response(
+                    content=(f"{len(enrollment)} challenge threads ready. Checking server membership…")
+                )
                 roster, eligible = None, {}
                 paths = getattr(getattr(self, "publisher", None), "paths", None)
                 for parent, thread_id, key, pulled in enrollment:
@@ -530,8 +625,9 @@ class Bot(discord.Client):
                         if not isinstance(thread, discord.Thread) or thread.parent_id != parent.id:
                             raise ValueError("Challenge thread belongs to another channel")
                         if active_auto_pull_rule(self.store, anchor.guild.id, parent.id):
-                            results = pulled or [await pull_selected_members(
-                                self.store, thread, invoker=interaction.user.id)]
+                            results = pulled or [
+                                await pull_selected_members(self.store, thread, invoker=interaction.user.id)
+                            ]
                             for outcome in results:
                                 if outcome:
                                     counts["joined"] += outcome[0]
@@ -540,24 +636,32 @@ class Bot(discord.Client):
                         if roster is None:
                             roster = [member async for member in anchor.guild.fetch_members(limit=None)]
                         if parent.id not in eligible:
-                            eligible[parent.id] = [m for m in roster if parent.permissions_for(m).view_channel]
-                        added, failed = await enroll_members(thread, eligible[parent.id],
-                                                             current=lambda: has_challenge_folder(
-                                                                 self.archive, key, paths))
+                            eligible[parent.id] = [
+                                m for m in roster if parent.permissions_for(m).view_channel
+                            ]
+                        added, failed = await enroll_members(
+                            thread,
+                            eligible[parent.id],
+                            current=lambda key=key: has_challenge_folder(self.archive, key, paths),
+                        )
                         counts["joined"] += added
                         counts["member_errors"] += failed
                     except (ValueError, discord.HTTPException) as exc:
                         failures.append(f"Thread enrollment {thread_id} ({type(exc).__name__})")
                         log.exception("Cannot reconcile thread membership")
             self.store.retire_moved(anchor.guild.id, self.archive, result.entries, result.device)
-            message = (f"Local catalog · {len(result.entries)} challenges, {result.added} added, "
-                       f"{result.changed} changed.\nDiscord · {counts['posted']} posted, "
-                       f"{counts['updated']} updated, {counts['unchanged']} unchanged.\n"
-                       f"Membership · {counts['joined']} added, {counts['member_errors']} failed.")
+            message = (
+                f"Local catalog · {len(result.entries)} challenges, {result.added} added, "
+                f"{result.changed} changed.\nDiscord · {counts['posted']} posted, "
+                f"{counts['updated']} updated, {counts['unchanged']} unchanged.\n"
+                f"Membership · {counts['joined']} added, {counts['member_errors']} failed."
+            )
             if self.remote:
                 action = "Catalog pushed." if result.github_changed else "Branch unchanged."
-                message += (f"\nGit comparison · {result.device_only} device only, "
-                            f"{result.from_remote} upstream only, {result.different} different. {action}")
+                message += (
+                    f"\nGit comparison · {result.device_only} device only, "
+                    f"{result.from_remote} upstream only, {result.different} different. {action}"
+                )
             if failures:
                 message += f"\n{len(failures)} failed. Run refresh to retry.\n" + "\n".join(failures[:3])
             log.info("Refresh complete: %s", message)

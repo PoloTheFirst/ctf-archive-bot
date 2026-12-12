@@ -1,0 +1,3 @@
+# Immutable prompt sources with SHA-256 digests.
+v1.5.1/01-governance-sync-prompt.md e68baedc7078670d3673d5bef0496b6fb0f31427710a744d0a1227502c256852
+v1.5.1/02-polyglot-governance-prompt.md 082319098f3cf64645cbc1a68ad19796acc313757a80c81d5efe41f104dfd2b7

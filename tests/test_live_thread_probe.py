@@ -40,8 +40,8 @@ class LiveThreadProbeTests(unittest.IsolatedAsyncioTestCase):
         channel.id = 11
         channel.send = AsyncMock(return_value=SimpleNamespace(id=900))
         channel.permissions_for = lambda member: SimpleNamespace(
-            view_channel=True, create_public_threads=True, send_messages=True,
-            manage_threads=True)
+            view_channel=True, create_public_threads=True, send_messages=True, manage_threads=True
+        )
         return channel
 
     def args(self, **overrides):
@@ -54,22 +54,25 @@ class LiveThreadProbeTests(unittest.IsolatedAsyncioTestCase):
         client = SimpleNamespace(
             user=SimpleNamespace(id=99),
             fetch_channel=AsyncMock(return_value=SimpleNamespace(guild=SimpleNamespace(id=1))),
-            fetch_guild=AsyncMock(return_value=self.guild))
-        settings = SimpleNamespace(repo=self.root, archive=self.root / "archive",
-                                   current="4-current")
-        with patch("ctf_archive_bot.discord_sync.create_public_thread",
-                   new=AsyncMock(return_value=self.thread)) as create:
+            fetch_guild=AsyncMock(return_value=self.guild),
+        )
+        settings = SimpleNamespace(repo=self.root, archive=self.root / "archive", current="4-current")
+        with patch(
+            "ctf_archive_bot.discord_sync.create_public_thread", new=AsyncMock(return_value=self.thread)
+        ) as create:
             result = await probe.run_probe(client, self.store, settings, self.args())
 
         create.assert_awaited_once()
+        assert create.await_args is not None
         self.assertIs(create.await_args.args[0], channel)
         self.assertEqual(create.await_args.args[1], "probe")
         self.guild.get_member.assert_called_once_with(99)
         self.guild.fetch_member.assert_awaited_once_with(99)
         self.thread.add_user.assert_not_awaited()
         self.assertTrue(result["verified"])
-        self.assertEqual((result["thread_id"], result["parent_id"], result["mentions"]),
-                         ("500", "11", "disabled"))
+        self.assertEqual(
+            (result["thread_id"], result["parent_id"], result["mentions"]), ("500", "11", "disabled")
+        )
         self.assertEqual(result["telemetry"]["skipped"], 1)
         self.assertEqual(result["telemetry"]["failed"], [])
         self.assertEqual(result["active_threads"], 1)
@@ -88,8 +91,9 @@ class LiveThreadProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(probe.main(["--channel", "123"]), 0)
         body = json.loads(out.getvalue())
         self.assertFalse(body["confirmed"])
-        self.assertEqual((body["channel_id"], body["mentions"], body["left_active"]),
-                         ("123", "disabled", True))
+        self.assertEqual(
+            (body["channel_id"], body["mentions"], body["left_active"]), ("123", "disabled", True)
+        )
 
         err = io.StringIO()
         with contextlib.redirect_stderr(err):

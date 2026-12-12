@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
@@ -38,18 +39,32 @@ class PullTests(unittest.IsolatedAsyncioTestCase):
         self.guild = MagicMock(id=1)
         self.guild.get_channel.return_value = self.channel
         self.guild.active_threads = AsyncMock(return_value=[])
-        self.bot = SimpleNamespace(repo=self.repo, archive=self.archive, first_number=4,
-                                   settings=load(self.repo, local=True), store=self.store,
-                                   publisher=SimpleNamespace(current="4-example"),
-                                   get_guild=lambda gid: self.guild,
-                                   get_channel=lambda ident: self.channel,
-                                   get_user=lambda ident: None,
-                                   fetch_channel=AsyncMock())
+        self.bot = SimpleNamespace(
+            repo=self.repo,
+            archive=self.archive,
+            first_number=4,
+            settings=load(self.repo, local=True),
+            store=self.store,
+            publisher=SimpleNamespace(current="4-example"),
+            get_guild=lambda gid: self.guild,
+            get_channel=lambda ident: self.channel,
+            get_user=lambda ident: None,
+            fetch_channel=AsyncMock(),
+        )
         self.pulls = Pulls(self.bot)
 
     def plan(self, **fields):
-        values = dict(event="4-example", guild=1, channel=2, thread=None, members=[7],
-                      categories=["*"], scope="unfinished", mode="now", preset="")
+        values: dict[str, Any] = dict(
+            event="4-example",
+            guild=1,
+            channel=2,
+            thread=None,
+            members=[7],
+            categories=["*"],
+            scope="unfinished",
+            mode="now",
+            preset="",
+        )
         values.update(fields)
         return PullPlan(**values)
 

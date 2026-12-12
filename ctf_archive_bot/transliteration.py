@@ -9,6 +9,7 @@ Survives Linux (ext4/btrfs/XFS), Windows (NTFS/exFAT/FAT32), and Discord without
 silent character stripping or collisions. See ``docs/TRANSLITERATION.md`` for the
 formal specification and proof of bijection.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -20,27 +21,25 @@ EMPTY_SENTINEL = f"{ESC}E"
 WIN_RESERVED_PREFIX = f"{ESC}W"
 
 FORBIDDEN_MAP: dict[str, str] = {
-    "/": "\uff0f",   # ／
+    "/": "\uff0f",  # ／
     "\\": "\uff3c",  # ＼
-    ":": "\uff1a",   # ：
-    "*": "\uff0a",   # ＊
-    "?": "\uff1f",   # ？
-    '"': "\uff02",   # ＂
-    "<": "\uff1c",   # ＜
-    ">": "\uff1e",   # ＞
-    "|": "\uff5c",   # ｜
+    ":": "\uff1a",  # ：
+    "*": "\uff0a",  # ＊
+    "?": "\uff1f",  # ？
+    '"': "\uff02",  # ＂
+    "<": "\uff1c",  # ＜
+    ">": "\uff1e",  # ＞
+    "|": "\uff5c",  # ｜
 }
 REVERSE_FORBIDDEN_MAP: dict[str, str] = {v: k for k, v in FORBIDDEN_MAP.items()}
 
 TRAILING_MAP: dict[str, str] = {
-    ".": "\uff0e",   # ．
-    " ": "\u2423",   # ␣
+    ".": "\uff0e",  # ．
+    " ": "\u2423",  # ␣
 }
 REVERSE_TRAILING_MAP: dict[str, str] = {v: k for k, v in TRAILING_MAP.items()}
 
-SUBSTITUTE_CHARS: frozenset[str] = frozenset(
-    (*FORBIDDEN_MAP.values(), *TRAILING_MAP.values())
-)
+SUBSTITUTE_CHARS: frozenset[str] = frozenset((*FORBIDDEN_MAP.values(), *TRAILING_MAP.values()))
 
 WINDOWS_RESERVED_NAMES: frozenset[str] = frozenset(
     {
@@ -164,9 +163,7 @@ def decode_bijective(encoded: str) -> str:
             continue
 
         if seen_trailing_substitute:
-            raise ValueError(
-                f"Unescaped trailing substitute before non-trailing char in {encoded!r}"
-            )
+            raise ValueError(f"Unescaped trailing substitute before non-trailing char in {encoded!r}")
 
         if ch == ESC:
             if i + 1 >= length:
@@ -181,7 +178,7 @@ def decode_bijective(encoded: str) -> str:
             elif i + 2 < length and nxt in _UPPER_HEX and body[i + 2] in _UPPER_HEX:
                 code = int(body[i + 1 : i + 3], 16)
                 if not (0x00 <= code <= 0x1F or code == 0x7F):
-                    raise ValueError(f"Non-control hex escape {body[i:i+3]!r} in {encoded!r}")
+                    raise ValueError(f"Non-control hex escape {body[i : i + 3]!r} in {encoded!r}")
                 out.append(chr(code))
                 i += 3
             else:

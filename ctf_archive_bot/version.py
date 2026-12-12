@@ -1,4 +1,5 @@
 """Single source of truth for the shipped release identity."""
-__version__ = "1.5.0"
-VERSION_CODE = 1_050_000
+
+__version__ = "1.5.1"
+VERSION_CODE = 1_050_100
 API_VERSION = 2

@@ -21,8 +21,10 @@ class ConfigTests(unittest.TestCase):
         (self.root / ".env").write_text(text)
 
     def test_new_names_win_and_legacy_names_still_work(self):
-        self.write_env("CTF_ARCHIVE_BOT_TOKEN=new\nDISCORD_BOT_TOKEN=old\n"
-                       "DISCORD_COMPETITION_CHANNEL_ID=123\nCTF_ARCHIVE_BOT_CURRENT_EVENT=4-event\n")
+        self.write_env(
+            "CTF_ARCHIVE_BOT_TOKEN=new\nDISCORD_BOT_TOKEN=old\n"
+            "DISCORD_COMPETITION_CHANNEL_ID=123\nCTF_ARCHIVE_BOT_CURRENT_EVENT=4-event\n"
+        )
         settings = load(self.root)
         self.assertEqual(settings.bot_credential, "new")
         self.assertEqual(settings.channel_id, 123)
@@ -40,6 +42,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_database_copy_leaves_the_legacy_file_alone(self):
         from dataclasses import replace
+
         legacy = self.root / ".runtime"
         legacy.mkdir()
         connection = sqlite3.connect(legacy / "bot.sqlite3")
@@ -48,6 +51,7 @@ class ConfigTests(unittest.TestCase):
         connection.commit()
         connection.close()
         from ctf_archive_bot.config import ensure_database
+
         settings = replace(load(self.root, local=True))
         path = ensure_database(settings)
         self.assertEqual(path.name, "archive.sqlite3")
@@ -62,8 +66,10 @@ class RuntimeStateTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        previous = {key: os.environ.pop(key, None) for key in
-                    ("CTF_ARCHIVE_BOT_RUNTIME", "CTF_ARCHIVE_BOT_ALLOW_FRESH_STATE")}
+        previous = {
+            key: os.environ.pop(key, None)
+            for key in ("CTF_ARCHIVE_BOT_RUNTIME", "CTF_ARCHIVE_BOT_ALLOW_FRESH_STATE")
+        }
         self.addCleanup(self.restore, previous)
 
     @staticmethod
@@ -118,19 +124,23 @@ class RuntimeStateTests(unittest.TestCase):
         self.assertTrue(settings.runtime.is_dir())
 
     def test_guard_fires_before_any_discord_client_is_constructed(self):
-        import discord
         from unittest.mock import patch
+
+        import discord
 
         from ctf_archive_bot import cli
 
-        (self.root / "pyproject.toml").write_text("[project]\nname = \"fixture\"\n")
+        (self.root / "pyproject.toml").write_text('[project]\nname = "fixture"\n')
         (self.root / "ctf_archive_bot").mkdir()
-        self.write_env("CTF_ARCHIVE_BOT_TOKEN=fixture-token\n"
-                       "CTF_ARCHIVE_BOT_CHANNEL_ID=123456789012345678\n"
-                       "CTF_ARCHIVE_BOT_CURRENT_EVENT=4-example\n")
+        self.write_env(
+            "CTF_ARCHIVE_BOT_TOKEN=fixture-token\n"
+            "CTF_ARCHIVE_BOT_CHANNEL_ID=123456789012345678\n"
+            "CTF_ARCHIVE_BOT_CURRENT_EVENT=4-example\n"
+        )
         stream = io.StringIO()
-        client = patch.object(discord.Client, "__init__",
-                              side_effect=AssertionError("Discord client constructed"))
+        client = patch.object(
+            discord.Client, "__init__", side_effect=AssertionError("Discord client constructed")
+        )
         with client, contextlib.redirect_stderr(stream), self.assertRaises(SystemExit) as caught:
             cli.main(["--repo", str(self.root), "run"])
         self.assertEqual(caught.exception.code, 2)
@@ -164,8 +174,19 @@ class MigrationTests(unittest.TestCase):
         self.addCleanup(store.db.close)
         self.assertEqual(store.schema, migrations.SCHEMA_VERSION)
         tables = {row[0] for row in store.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        self.assertTrue({"cards", "submissions", "writeups", "writeup_files", "audit",
-                         "pull_presets", "event_alarms", "archive_jobs"} <= tables)
+        self.assertTrue(
+            {
+                "cards",
+                "submissions",
+                "writeups",
+                "writeup_files",
+                "audit",
+                "pull_presets",
+                "event_alarms",
+                "archive_jobs",
+            }
+            <= tables
+        )
 
     def test_legacy_database_keeps_rows_and_migrates(self):
         tmp = tempfile.TemporaryDirectory()

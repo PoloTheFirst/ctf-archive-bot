@@ -1,4 +1,7 @@
 """Shared behaviour for every interactive menu."""
+
+import contextlib
+
 import discord
 
 
@@ -6,10 +9,8 @@ async def drop_view(message) -> None:
     """Remove the controls from a menu that is no longer listening."""
     if message is None:
         return
-    try:
+    with contextlib.suppress(discord.HTTPException):
         await message.edit(view=None)
-    except discord.HTTPException:
-        pass
 
 
 async def drop_components(interaction) -> None:
@@ -25,6 +26,7 @@ async def claim(interaction, owner, guild_id=None) -> bool:
     """Accept the click when it belongs to the menu owner."""
     if interaction.user.id == owner and (guild_id is None or interaction.guild_id == guild_id):
         return True
-    await interaction.response.send_message("This menu belongs to someone else. Run the command yourself.",
-                                            ephemeral=True)
+    await interaction.response.send_message(
+        "This menu belongs to someone else. Run the command yourself.", ephemeral=True
+    )
     return False

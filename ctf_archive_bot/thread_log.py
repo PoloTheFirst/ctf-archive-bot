@@ -1,8 +1,9 @@
 """Render Discord thread history as deterministic, ban-safe Markdown."""
+
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from .transliteration import safe_path_component
 
@@ -16,8 +17,8 @@ def _as_utc(moment: datetime) -> datetime:
     if not isinstance(moment, datetime):
         raise TypeError("message.created_at must be a datetime")
     if moment.tzinfo is None:
-        return moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc)
+        return moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC)
 
 
 def _escape(text: str) -> str:

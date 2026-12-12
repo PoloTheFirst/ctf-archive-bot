@@ -3,10 +3,12 @@
 A missing attribute such as discord.ui.StringSelect raises only when a member
 enters the command, so each widget is constructed here with the smallest fakes.
 """
+
 import pathlib
 import re
 import unittest
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, patch
 
 import discord
@@ -24,8 +26,9 @@ def entry():
 def interaction():
     guild = SimpleNamespace(id=8)
     channel = SimpleNamespace(id=9)
-    return SimpleNamespace(user=SimpleNamespace(id=7), guild=guild, guild_id=guild.id,
-                           channel=channel, channel_id=channel.id)
+    return SimpleNamespace(
+        user=SimpleNamespace(id=7), guild=guild, guild_id=guild.id, channel=channel, channel_id=channel.id
+    )
 
 
 def flow():
@@ -73,8 +76,7 @@ class WidgetBuildTests(unittest.TestCase):
     def test_download_form(self):
         bot = SimpleNamespace(publisher=SimpleNamespace(current="4-bi0sCTF"))
         view = downloads.DownloadForm(SimpleNamespace(bot=bot), interaction(), {KEY: entry()})
-        self.assertEqual([type(child).__name__ for child in view.children],
-                         ["Select", "Select", "Button"])
+        self.assertEqual([type(child).__name__ for child in view.children], ["Select", "Select", "Button"])
         self.assertEqual(view.scope_value, "unfinished")
 
     def test_picker(self):
@@ -83,8 +85,9 @@ class WidgetBuildTests(unittest.TestCase):
 
     def test_picker_after_back(self):
         view = picker.Picker(SimpleNamespace(), interaction(), {KEY: entry()}, start=("4-bi0sCTF",))
-        self.assertEqual([child.label for child in view.children if isinstance(child, discord.ui.Button)],
-                         ["Back"])
+        self.assertEqual(
+            [child.label for child in view.children if isinstance(child, discord.ui.Button)], ["Back"]
+        )
 
     def test_pull_modal(self):
         modal = pull.PullModal(SimpleNamespace(), interaction(), ["crypto", "web"])
@@ -103,8 +106,15 @@ class WidgetBuildTests(unittest.TestCase):
         self.assertEqual(len(modal.to_dict()["components"]), 1)
 
     def test_alarm_confirm(self):
-        draft = {"name": "bi0sCTF", "start_at": None, "end_at": None, "channel": 9, "mention": None,
-                 "reminders": [], "message": ""}
+        draft: dict[str, object] = {
+            "name": "bi0sCTF",
+            "start_at": None,
+            "end_at": None,
+            "channel": 9,
+            "mention": None,
+            "reminders": [],
+            "message": "",
+        }
         view = alarms.AlarmConfirm(SimpleNamespace(), draft, 7)
         self.assertTrue(view.children)
 
@@ -138,9 +148,15 @@ class FakeMessage:
 
 def click():
     guild = SimpleNamespace(id=8)
-    return SimpleNamespace(user=SimpleNamespace(id=7), guild=guild, guild_id=guild.id,
-                           channel=SimpleNamespace(id=9), channel_id=9,
-                           message=FakeMessage(), response=FakeResponse())
+    return SimpleNamespace(
+        user=SimpleNamespace(id=7),
+        guild=guild,
+        guild_id=guild.id,
+        channel=SimpleNamespace(id=9),
+        channel_id=9,
+        message=FakeMessage(),
+        response=FakeResponse(),
+    )
 
 
 class MenuHandoffTests(unittest.IsolatedAsyncioTestCase):
@@ -150,8 +166,9 @@ class MenuHandoffTests(unittest.IsolatedAsyncioTestCase):
         async def on_pick(interaction, key):
             picked.append(key)
 
-        view = picker.Picker(SimpleNamespace(), interaction(), {KEY: entry()}, on_pick=on_pick,
-                             start=("4-bi0sCTF", "android"))
+        view = picker.Picker(
+            SimpleNamespace(), interaction(), {KEY: entry()}, on_pick=on_pick, start=("4-bi0sCTF", "android")
+        )
         press = click()
         select = view.children[0]
         select._values = ["0"]
@@ -233,21 +250,22 @@ class UnclaimedClickTests(unittest.IsolatedAsyncioTestCase):
     async def test_an_unclaimed_click_is_answered(self):
         press = self.click()
         with patch("ctf_archive_bot.bot.asyncio.sleep", new=AsyncMock()):
-            await Bot.on_interaction(SimpleNamespace(), press)
-        self.assertEqual(press.response.sent[0][0],
-                         "That menu is out of date. Run the command again for a fresh one.")
+            await Bot.on_interaction(cast(Bot, SimpleNamespace()), press)
+        self.assertEqual(
+            press.response.sent[0][0], "That menu is out of date. Run the command again for a fresh one."
+        )
         self.assertEqual(press.response.sent[0][1], {"ephemeral": True})
 
     async def test_an_answered_click_is_left_alone(self):
         press = self.click(done=True)
         with patch("ctf_archive_bot.bot.asyncio.sleep", new=AsyncMock()):
-            await Bot.on_interaction(SimpleNamespace(), press)
+            await Bot.on_interaction(cast(Bot, SimpleNamespace()), press)
         self.assertEqual(press.response.sent, [])
 
     async def test_a_command_never_reaches_the_net(self):
         press = self.click(kind=discord.InteractionType.application_command)
         with patch("ctf_archive_bot.bot.asyncio.sleep", new=AsyncMock()):
-            await Bot.on_interaction(SimpleNamespace(), press)
+            await Bot.on_interaction(cast(Bot, SimpleNamespace()), press)
         self.assertEqual(press.response.sent, [])
 
 

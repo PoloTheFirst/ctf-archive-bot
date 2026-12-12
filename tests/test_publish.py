@@ -1,4 +1,5 @@
 """R2 publishing against a loopback S3 stand-in; no test reaches the real network."""
+
 import hashlib
 import hmac
 import os
@@ -13,9 +14,13 @@ from urllib.parse import parse_qsl, quote, urlsplit
 from ctf_archive_bot.config import load
 from ctf_archive_bot.publish import PublishError, R2Config, presign_get, publish_package, put_file
 
-R2_NAMES = ("CTF_ARCHIVE_BOT_R2_ACCOUNT_ID", "CTF_ARCHIVE_BOT_R2_BUCKET",
-            "CTF_ARCHIVE_BOT_R2_ACCESS_KEY_ID", "CTF_ARCHIVE_BOT_R2_SECRET_ACCESS_KEY",
-            "CTF_ARCHIVE_BOT_R2_PREFIX")
+R2_NAMES = (
+    "CTF_ARCHIVE_BOT_R2_ACCOUNT_ID",
+    "CTF_ARCHIVE_BOT_R2_BUCKET",
+    "CTF_ARCHIVE_BOT_R2_ACCESS_KEY_ID",
+    "CTF_ARCHIVE_BOT_R2_SECRET_ACCESS_KEY",
+    "CTF_ARCHIVE_BOT_R2_PREFIX",
+)
 
 
 class FakeS3(ThreadingHTTPServer):
@@ -27,16 +32,19 @@ class FakeS3(ThreadingHTTPServer):
 
 
 class S3Handler(BaseHTTPRequestHandler):
+    server: FakeS3
     protocol_version = "HTTP/1.1"
 
     def do_PUT(self):
         length = int(self.headers.get("Content-Length", "0"))
-        self.server.requests.append({
-            "method": self.command,
-            "path": self.path,
-            "headers": {name.lower(): value for name, value in self.headers.items()},
-            "body": self.rfile.read(length),
-        })
+        self.server.requests.append(
+            {
+                "method": self.command,
+                "path": self.path,
+                "headers": {name.lower(): value for name, value in self.headers.items()},
+                "body": self.rfile.read(length),
+            }
+        )
         self.send_response(self.server.status)
         self.send_header("ETag", '"etag-of-the-upload"')
         self.send_header("Content-Length", str(len(self.server.body)))
@@ -65,8 +73,13 @@ class PublishTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.server = server
         self.endpoint = f"http://127.0.0.1:{server.server_address[1]}"
-        self.config = R2Config(account_id="acct", bucket="bucket", access_key="AKIDEXAMPLE",
-                               secret_key="fixture-secret", endpoint=self.endpoint)
+        self.config = R2Config(
+            account_id="acct",
+            bucket="bucket",
+            access_key="AKIDEXAMPLE",
+            secret_key="fixture-secret",  # noqa: S106  # Synthetic test value used by the local HTTP fixture.
+            endpoint=self.endpoint,
+        )
         previous = {name: os.environ.pop(name, None) for name in R2_NAMES}
         self.addCleanup(self._restore, previous)
 
@@ -111,8 +124,9 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(query["X-Amz-Algorithm"], "AWS4-HMAC-SHA256")
         self.assertEqual(query["X-Amz-Expires"], "7200")
         self.assertEqual(query["X-Amz-SignedHeaders"], "host")
-        self.assertEqual(query["X-Amz-Credential"],
-                         f"AKIDEXAMPLE/{query['X-Amz-Date'][:8]}/auto/s3/aws4_request")
+        self.assertEqual(
+            query["X-Amz-Credential"], f"AKIDEXAMPLE/{query['X-Amz-Date'][:8]}/auto/s3/aws4_request"
+        )
         self.assertEqual(query["X-Amz-Signature"], self._expected_presign(parts, query))
 
     def test_presign_clamps_the_lifetime_to_seven_days(self):
@@ -143,9 +157,11 @@ class PublishTests(unittest.TestCase):
             def close(self):
                 pass
 
-        with patch("ctf_archive_bot.publish.http.client.HTTPConnection", Closed):
-            with self.assertRaises(PublishError) as caught:
-                put_file(self.config, path, "packages/package.tar.gz")
+        with (
+            patch("ctf_archive_bot.publish.http.client.HTTPConnection", Closed),
+            self.assertRaises(PublishError) as caught,
+        ):
+            put_file(self.config, path, "packages/package.tar.gz")
         message = str(caught.exception)
         self.assertIn("closed the connection", message)
         self.assertIn(f"{len(payload)} byte", message)
@@ -171,9 +187,16 @@ class PublishTests(unittest.TestCase):
             "CTF_ARCHIVE_BOT_R2_SECRET_ACCESS_KEY=fixture-secret\n"
             "CTF_ARCHIVE_BOT_R2_PREFIX=archive/\n"
         )
-        self.assertEqual(load(self.root, local=True).r2,
-                         R2Config(account_id="acct", bucket="bucket", access_key="AKIDEXAMPLE",
-                                  secret_key="fixture-secret", prefix="archive/"))
+        self.assertEqual(
+            load(self.root, local=True).r2,
+            R2Config(
+                account_id="acct",
+                bucket="bucket",
+                access_key="AKIDEXAMPLE",
+                secret_key="fixture-secret",  # noqa: S106  # Synthetic test value used by the local HTTP fixture.
+                prefix="archive/",
+            ),
+        )
 
     def _expected_presign(self, parts, query):
         """A second SigV4 implementation written from the AWS presign documentation."""
@@ -182,15 +205,28 @@ class PublishTests(unittest.TestCase):
         scope = f"{date}/auto/s3/aws4_request"
         canonical_query = "&".join(
             f"{quote(name, safe='')}={quote(value, safe='')}"
-            for name, value in sorted(query.items()) if name != "X-Amz-Signature"
+            for name, value in sorted(query.items())
+            if name != "X-Amz-Signature"
         )
-        canonical_request = "\n".join([
-            "GET", parts.path, canonical_query, f"host:{parts.netloc}", "", "host", "UNSIGNED-PAYLOAD",
-        ])
-        string_to_sign = "\n".join([
-            "AWS4-HMAC-SHA256", amz_date, scope,
-            hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
-        ])
+        canonical_request = "\n".join(
+            [
+                "GET",
+                parts.path,
+                canonical_query,
+                f"host:{parts.netloc}",
+                "",
+                "host",
+                "UNSIGNED-PAYLOAD",
+            ]
+        )
+        string_to_sign = "\n".join(
+            [
+                "AWS4-HMAC-SHA256",
+                amz_date,
+                scope,
+                hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+            ]
+        )
         key = b"AWS4" + self.config.secret_key.encode("utf-8")
         for part in (date, "auto", "s3", "aws4_request"):
             key = hmac.new(key, part.encode("utf-8"), hashlib.sha256).digest()

@@ -1,4 +1,5 @@
 """Flag material at rest: SHA-256 always, AES-GCM when a key is available."""
+
 import hashlib
 import os
 import secrets
@@ -37,7 +38,7 @@ class Vault:
 
     def _read_or_create(self):
         try:
-            import cryptography  # noqa: F401
+            import cryptography  # noqa: F401  # Confirm the optional encryption backend can be imported.
         except ImportError:
             return None
         if self.path.exists():
@@ -57,6 +58,7 @@ class Vault:
         if key is None:
             return None, None
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
         nonce = secrets.token_bytes(12)
         return AESGCM(key).encrypt(nonce, flag.encode("utf-8"), b"ctf-archive-flag"), nonce
 
@@ -65,4 +67,5 @@ class Vault:
         if key is None or cipher is None or nonce is None:
             return None
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
         return AESGCM(key).decrypt(nonce, cipher, b"ctf-archive-flag").decode("utf-8")

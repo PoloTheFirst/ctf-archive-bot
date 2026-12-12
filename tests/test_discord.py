@@ -5,6 +5,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
@@ -12,8 +13,14 @@ import discord
 from ctf_archive_bot.archive import Challenge, encode, scan
 from ctf_archive_bot.bot import Bot
 from ctf_archive_bot.config import load as load_settings
-from ctf_archive_bot.discord_sync import (Publisher, active_auto_pull_rule, card_payload, enroll_members,
-                                          marker, title)
+from ctf_archive_bot.discord_sync import (
+    Publisher,
+    active_auto_pull_rule,
+    card_payload,
+    enroll_members,
+    marker,
+    title,
+)
 from ctf_archive_bot.picker import Picker
 from ctf_archive_bot.state import Store
 from ctf_archive_bot.submissions import WriteupChoice
@@ -83,8 +90,10 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         self.store.reserve(21, self.entry.identifier)
         self.msg.author.id = 42
         self.msg.embeds = [discord.Embed().set_footer(text=marker(self.entry))]
+
         async def history(**kwargs):
             yield self.msg
+
         self.parent.history = history
         self.parent.get_partial_message.return_value = MagicMock(edit=AsyncMock())
         await self.p.publish(self.parent, self.entry)
@@ -100,7 +109,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         await self.p.apply_status(forum, self.entry, "solved")
         self.thread.archived = True
         self.thread.get_partial_message.return_value = MagicMock(edit=AsyncMock(side_effect=RuntimeError()))
-        changed = Challenge(self.entry.key, "a"*64, ())
+        changed = Challenge(self.entry.key, "a" * 64, ())
         with self.assertRaises(RuntimeError):
             await self.p.publish(forum, changed)
         self.assertTrue(self.thread.edit.await_args.kwargs["archived"])
@@ -127,8 +136,10 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         members = [SimpleNamespace(id=i) for i in range(3)]
         self.thread.archived = True
         self.thread.fetch_members.return_value = members[:1]
-        self.thread.add_user.side_effect = [discord.Forbidden(
-            SimpleNamespace(status=403, reason="Forbidden"), "access changed"), None]
+        self.thread.add_user.side_effect = [
+            discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "access changed"),
+            None,
+        ]
         self.assertEqual(await enroll_members(self.thread, members), (1, 1))
         self.assertEqual([c.args[0].id for c in self.thread.add_user.await_args_list], [1, 2])
         self.assertEqual([c.kwargs["archived"] for c in self.thread.edit.await_args_list], [False, True])
@@ -147,11 +158,13 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         self.thread.add_user.assert_not_awaited()
 
     async def test_refresh_enrolls_only_unfinished_challenges(self):
-        other = Challenge(("4-current", "misc", "other"), "f"*64, ())
+        other = Challenge(("4-current", "misc", "other"), "f" * 64, ())
         for entry, status, thread_id in [(self.entry, "solved", 23), (other, "upsolved", 24)]:
             self.store.reserve(21, entry.identifier)
             self.store.checkpoint(21, entry.identifier, message=thread_id, status=status, applied=status)
-        bot = MagicMock(work=asyncio.Lock(), store=self.store, archive=self.p.archive, first_number=0, remote="")
+        bot = MagicMock(
+            work=asyncio.Lock(), store=self.store, archive=self.p.archive, first_number=0, remote=""
+        )
         bot.get_channel.return_value = self.parent
         bot.publisher.parent = AsyncMock(return_value=self.parent)
         bot.publisher.publish = AsyncMock(return_value="unchanged")
@@ -162,8 +175,10 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         interaction.is_expired.return_value = False
         entries = {x.key: x for x in (self.entry, other)}
         result = SimpleNamespace(entries=entries, device=entries, added=0, changed=0)
+
         async def roster(**kwargs):
             yield SimpleNamespace(id=1)
+
         self.parent.guild.fetch_members = MagicMock(side_effect=roster)
         self.thread.fetch_members.return_value = []
         with patch("ctf_archive_bot.bot.reconcile", return_value=result):
@@ -176,7 +191,9 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         self.thread.add_user.assert_awaited_once()
 
     def refresh_harness(self):
-        bot = MagicMock(work=asyncio.Lock(), store=self.store, archive=self.p.archive, first_number=0, remote="")
+        bot = MagicMock(
+            work=asyncio.Lock(), store=self.store, archive=self.p.archive, first_number=0, remote=""
+        )
         bot.get_channel.return_value = self.parent
         bot.publisher.parent = AsyncMock(return_value=self.parent)
         bot.publisher.publish = AsyncMock(return_value="unchanged")
@@ -190,7 +207,9 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
 
     def unfinished_card(self):
         self.store.reserve(21, self.entry.identifier)
-        self.store.checkpoint(21, self.entry.identifier, message=23, status="unfinished", applied="unfinished")
+        self.store.checkpoint(
+            21, self.entry.identifier, message=23, status="unfinished", applied="unfinished"
+        )
 
     async def test_refresh_uses_an_enabled_rule_instead_of_the_roster(self):
         self.store.save_thread_pull_rule(22, 21, True, False, [7])
@@ -249,11 +268,13 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
     async def test_refresh_repaired_thread_enrolls_once_and_counts_it(self):
         self.store.save_thread_pull_rule(22, 21, True, False, [7])
         self.unfinished_card()
-        bot = MagicMock(work=asyncio.Lock(), store=self.store, archive=self.p.archive, first_number=0, remote="")
+        bot = MagicMock(
+            work=asyncio.Lock(), store=self.store, archive=self.p.archive, first_number=0, remote=""
+        )
         bot.get_channel.return_value = self.parent
         bot.publisher = self.p
         bot.fetch_channel = AsyncMock(return_value=self.thread)
-        self.p.parent = AsyncMock(return_value=self.parent)
+        self.enterContext(patch.object(self.p, "parent", new=AsyncMock(return_value=self.parent)))
         missing = discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "not found")
         self.client.fetch_channel.side_effect = [missing, self.thread]
         self.parent.fetch_message.return_value = self.msg
@@ -297,18 +318,25 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_registered_status_shows_health_and_update_opens_picker(self):
         (self.root / ".runtime").mkdir()
-        settings = replace(load_settings(self.root, local=True), channel_id=21, current="4-current",
-                           archive=self.root / "archive")
+        settings = replace(
+            load_settings(self.root, local=True),
+            channel_id=21,
+            current="4-current",
+            archive=self.root / "archive",
+        )
         async with Bot(settings) as bot:
             with patch.object(bot, "fetch_channel", return_value=self.parent), patch.object(bot.tree, "sync"):
                 await bot.setup_hook()
             group = bot.tree.get_command("ctf", guild=self.parent.guild)
-            self.assertTrue({"refresh", "status", "update", "submit", "writeup", "flag", "mark"}
-                        <= {cmd.name for cmd in group.commands})
+            self.assertTrue(
+                {"refresh", "status", "update", "submit", "writeup", "flag", "mark"}
+                <= {cmd.name for cmd in group.commands}
+            )
             interaction = MagicMock(guild=self.parent.guild)
             send = interaction.response.send_message = AsyncMock()
             status = group.get_command("status")
             await status.callback(status.binding, interaction)
+            assert send.await_args is not None
             health = send.await_args.kwargs
             self.assertTrue(health["ephemeral"])
             self.assertIn("Online", health["embed"].title)
@@ -316,9 +344,12 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
 
             entries = {self.entry.key: self.entry}
             update = group.get_command("update")
-            with patch.object(bot, "available", return_value={"4-current": self.parent}), \
-                    patch("ctf_archive_bot.bot.read_catalog", return_value=entries):
+            with (
+                patch.object(bot, "available", return_value={"4-current": self.parent}),
+                patch("ctf_archive_bot.bot.read_catalog", return_value=entries),
+            ):
                 await update.callback(update.binding, interaction)
+            assert send.await_args is not None
             self.assertTrue(send.await_args.kwargs["ephemeral"])
             self.assertIsInstance(send.await_args.kwargs["view"], Picker)
             self.assertIn("Choose a competition", send.await_args.args[0])
@@ -330,8 +361,8 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         bot.first_number = 4
         bot.store = self.store
         bot.work = asyncio.Lock()
-        bot.manager = lambda interaction: True
-        bot.available = lambda interaction: {self.entry.key[0]: self.parent}
+        self.enterContext(patch.object(bot, "manager", return_value=True))
+        self.enterContext(patch.object(bot, "available", return_value={self.entry.key[0]: self.parent}))
         bot.submissions = MagicMock(open_modal=AsyncMock(), reveal=AsyncMock(), revert=AsyncMock())
         self.write_catalog({self.entry.key: self.entry})
         return bot
@@ -349,7 +380,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         return catalog
 
     async def test_status_picker_filters_pre_upgrade_catalog_and_channels(self):
-        old = Challenge(("3-old", "misc", "earlier"), "a"*64, ())
+        old = Challenge(("3-old", "misc", "earlier"), "a" * 64, ())
         entries = {entry.key: entry for entry in (old, self.entry)}
         self.write_catalog(entries)
         bot = self.stub_bot()
@@ -389,9 +420,13 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bot.submissions.reveal.await_count, 1)
 
     async def test_writeup_review_picks_a_pending_record(self):
-        ident = self.store.add_writeup(self.parent.id, self.entry.identifier, 7, "solver", "body", "public", None)
+        ident = self.store.add_writeup(
+            self.parent.id, self.entry.identifier, 7, "solver", "body", "public", None
+        )
         bot = self.stub_bot()
-        bot.submissions.accept_writeup = MagicMock(return_value="archive/4-current/misc/example/writeups/writeup-1")
+        bot.submissions.accept_writeup = MagicMock(
+            return_value="archive/4-current/misc/example/writeups/writeup-1"
+        )
         interaction = MagicMock(user=SimpleNamespace(id=3))
         interaction.message = MagicMock(edit=AsyncMock())
         interaction.response.send_message = AsyncMock()
@@ -419,7 +454,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent.args[0], "Manage Server permission is required.")
         self.assertNotIn("view", sent.kwargs)
 
-        bot.manager = lambda interaction: True
+        self.enterContext(patch.object(bot, "manager", return_value=True))
         self.store.settle_writeup(ident, "accepted", None, 3)
         await Bot.reject_writeup(bot, interaction)
         await self.pick(interaction.response.send_message.await_args.kwargs["view"], interaction)
@@ -453,13 +488,15 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         entries = {}
         for i in range(1, 30):
             key = (f"{i}-event", "category", "challenge")
-            entries[key] = Challenge(key, "a"*64, ())
+            entries[key] = Challenge(key, "a" * 64, ())
         picker = Picker(bot, interaction, entries)
         select = picker.children[0]
         self.assertEqual((len(select.options), select.options[0].label), (25, "29-event"))
         await picker.children[-1].callback(interaction)
         self.assertEqual(picker.children[0].options[0].label, "4-event")
-        await next(b for b in picker.children if getattr(b, "label", "") == "Previous page").callback(interaction)
+        await next(b for b in picker.children if getattr(b, "label", "") == "Previous page").callback(
+            interaction
+        )
         for choice in [0, 0, 0]:
             select = picker.children[0]
             select._values = [str(choice)]
@@ -475,7 +512,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         entries = scan(self.p.archive, self.root / ".runtime/challenges")
         embed, files = card_payload(entries[self.entry.key], self.root, self.p.archive, 10_000)
         self.assertIn("Listen to", embed.description)
-        self.assertEqual([f.filename for f in files], ["handouts.json","sample.wav"])
+        self.assertEqual([f.filename for f in files], ["handouts.json", "sample.wav"])
         for f in files:
             f.close()
 
@@ -503,7 +540,7 @@ class ThreadCreateAutoPullTests(unittest.IsolatedAsyncioTestCase):
 
     async def created(self):
         with patch("ctf_archive_bot.bot.asyncio.sleep", new=AsyncMock()):
-            await Bot.on_thread_create(self.bot, self.thread)
+            await Bot.on_thread_create(cast(Bot, self.bot), self.thread)
 
     def added_ids(self):
         return [call.args[0].id for call in self.thread.add_user.await_args_list]

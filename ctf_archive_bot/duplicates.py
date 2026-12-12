@@ -22,8 +22,7 @@ def groups(catalog: dict) -> dict[tuple[str, str], tuple[tuple, ...]]:
     by_name: dict[tuple[str, str], list[tuple]] = {}
     for key in catalog:
         by_name.setdefault((key[0], key[2].casefold()), []).append(key)
-    return {group: tuple(sorted(keys, key=order))
-            for group, keys in sorted(by_name.items()) if len(keys) > 1}
+    return {group: tuple(sorted(keys, key=order)) for group, keys in sorted(by_name.items()) if len(keys) > 1}
 
 
 def winner(catalog: dict, collided) -> tuple:
@@ -34,6 +33,7 @@ def winner(catalog: dict, collided) -> tuple:
     wins; then the raw key decides. A key the catalog does not hold counts as having
     no handouts, and an empty group returns (), so this never raises.
     """
+
     def rank(key: Key) -> tuple:
         challenge = catalog.get(key)
         handouts = getattr(challenge, "handouts", ()) if challenge is not None else ()
@@ -47,7 +47,7 @@ def collapse(catalog: dict) -> dict:
 
     Output order follows `order`, so it is stable for any insertion order of `catalog`.
     """
-    dropped = set()
+    dropped: set[Key] = set()
     for keys in groups(catalog).values():
         keep = winner(catalog, keys)
         dropped.update(key for key in keys if key != keep)

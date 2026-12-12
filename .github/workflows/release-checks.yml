@@ -1,0 +1,46 @@
+name: Release checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - run: uv pip install --system ruff==0.17.7 mypy==2.4.1 taplo==0.9.3
+      - run: git ls-files -z -- '*.py' | xargs -0 -r ruff format --check --
+      - run: git ls-files -z -- '*.py' | xargs -0 -r ruff check --
+      - run: git ls-files -z -- '*.toml' | xargs -0 -r taplo fmt --check --
+      - name: Audit frozen Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv lock --check --offline --no-build
+          requirements="$RUNNER_TEMP/locked-requirements.txt"
+          uv export --frozen --offline --no-build --no-emit-project --all-extras --all-groups --no-header --no-annotate --format requirements.txt > "$requirements"
+          if [[ -s "$requirements" ]]; then
+            uv tool install --no-build pip-audit==2.10.1
+            pip-audit --strict --disable-pip --no-deps --require-hashes -r "$requirements"
+          fi
+      - name: Type check Python modules and independent deployment scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          sources=()
+          while IFS= read -r -d '' path; do
+            if [[ "$path" == *.*/* ]]; then
+              mypy --explicit-package-bases --ignore-missing-imports -- "$path"
+            else
+              sources+=("$path")
+            fi
+          done < <(git ls-files -z -- '*.py')
+          mypy --explicit-package-bases --ignore-missing-imports -- "${sources[@]}"
+      - run: python3 -m unittest discover -s tools -p test_release.py -v
+      - run: python3 tools/version_code.py --check
+      - run: python3 tools/docs/manage.py check

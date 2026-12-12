@@ -1,4 +1,5 @@
 """Validated settings for the archive bot, with one alias table for the v1.0.x names."""
+
 import os
 import shutil
 import sqlite3
@@ -107,8 +108,9 @@ def load(repo, local=False):
     if channel is not None and not channel.isdecimal():
         raise ConfigError("CTF_ARCHIVE_BOT_CHANNEL_ID must be a channel id")
     features = _value(raw, "CTF_ARCHIVE_BOT_FEATURES", "all").lower()
-    selected = frozenset(FEATURES if features == "all" else
-                         {item.strip() for item in features.split(",") if item.strip()})
+    selected = frozenset(
+        FEATURES if features == "all" else {item.strip() for item in features.split(",") if item.strip()}
+    )
     unknown = selected - set(FEATURES)
     if unknown:
         raise ConfigError(f"CTF_ARCHIVE_BOT_FEATURES has unknown names: {', '.join(sorted(unknown))}")

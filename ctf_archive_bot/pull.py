@@ -1,4 +1,5 @@
 """Bulk pull: turn a member selection and challenge filters into a queued enrollment job."""
+
 import asyncio
 import json
 import logging
@@ -6,6 +7,7 @@ import time
 import uuid
 from collections import Counter
 from dataclasses import asdict, dataclass, field
+from typing import Any
 
 import discord
 
@@ -48,7 +50,7 @@ class PullPlan:
             raise ValueError("Unreadable pull configuration") from exc
         if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
             raise ValueError("Unreadable pull configuration")
-        known = {name: data.get(name) for name in cls.__dataclass_fields__}
+        known: dict[str, Any] = {name: data.get(name) for name in cls.__dataclass_fields__}
         return cls(**known)
 
 
@@ -57,7 +59,7 @@ class PullQueue:
 
     def __init__(self, bot):
         self.bot = bot
-        self.items = asyncio.Queue()
+        self.items: asyncio.Queue[tuple[str, PullPlan]] = asyncio.Queue()
         self.task = None
         self.current = None
 
@@ -72,8 +74,9 @@ class PullQueue:
             try:
                 plan = PullPlan.from_json(job.config)
             except ValueError:
-                self.bot.store.update_job(job.id, state="failed", error="unreadable configuration",
-                                          finished_at=int(time.time()))
+                self.bot.store.update_job(
+                    job.id, state="failed", error="unreadable configuration", finished_at=int(time.time())
+                )
                 continue
             self.bot.store.update_job(job.id, state="queued", started_at=None)
             await self.items.put((job.id, plan))
@@ -96,8 +99,9 @@ class PullQueue:
                 raise
             except Exception as exc:
                 log.exception("Pull job %s failed", job_id)
-                self.bot.store.update_job(job_id, state="failed", error=str(exc)[:500],
-                                          finished_at=int(time.time()))
+                self.bot.store.update_job(
+                    job_id, state="failed", error=str(exc)[:500], finished_at=int(time.time())
+                )
             finally:
                 self.current = None
                 self.items.task_done()
@@ -117,16 +121,20 @@ class PullQueue:
         for entry in plan.entries:
             parent = guild.get_channel(entry["parent"]) or await self.bot.fetch_channel(entry["parent"])
             challenge = read_catalog(self.bot.settings.runtime / CATALOG, self.bot.first_number).get(
-                tuple(entry["key"]))
+                tuple(entry["key"])
+            )
             if challenge is None:
                 failed += 1
                 continue
             thread = await self.thread_for(parent, challenge, invoker=actor)
             try:
                 joined, errors = await enroll_members(
-                    thread, [m for m in eligible if parent.permissions_for(m).view_channel],
-                    current=lambda: has_challenge_folder(
-                        self.bot.archive, challenge.key, getattr(self.bot.publisher, "paths", None)))
+                    thread,
+                    [m for m in eligible if parent.permissions_for(m).view_channel],
+                    current=lambda challenge=challenge: has_challenge_folder(
+                        self.bot.archive, challenge.key, getattr(self.bot.publisher, "paths", None)
+                    ),
+                )
                 added += joined
                 failed += errors
             except discord.HTTPException as exc:
@@ -134,8 +142,9 @@ class PullQueue:
                 log.warning("Pull %s failed for %s: %s", job_id, challenge.identifier, exc)
             done += 1
             store.update_job(job_id, progress=done)
-        store.update_job(job_id, state="done", finished_at=int(time.time()),
-                         artifact=f"members={added} errors={failed}")
+        store.update_job(
+            job_id, state="done", finished_at=int(time.time()), artifact=f"members={added} errors={failed}"
+        )
         await self.announce(plan, job_id, len(eligible), added, failed)
 
     async def thread_for(self, parent, challenge, *, invoker=None):
@@ -175,15 +184,19 @@ class PullQueue:
         counts = Counter(thread.parent_id for thread in active)
         for parent in parents:
             if counts[parent] >= CAP_HEADROOM:
-                raise ValueError(f"Channel {parent} is close to the 1000 active thread limit. "
-                                 "Archive finished threads and pull in smaller batches.")
+                raise ValueError(
+                    f"Channel {parent} is close to the 1000 active thread limit. "
+                    "Archive finished threads and pull in smaller batches."
+                )
 
     async def announce(self, plan, job_id, members, added, failed):
         channel = self.bot.get_channel(plan.channel) if plan.channel else None
         if channel is None:
             return
-        text = (f"Pull {job_id} finished · {len(plan.entries)} threads, {members} members, "
-                f"{added} added, {failed} failed.")
+        text = (
+            f"Pull {job_id} finished · {len(plan.entries)} threads, {members} members, "
+            f"{added} added, {failed} failed."
+        )
         try:
             await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException:
@@ -200,34 +213,61 @@ class PullModal(discord.ui.Modal):
         self.members = discord.ui.MentionableSelect(min_values=1, max_values=10)
         options = [discord.SelectOption(label="All categories", value="*", default=True)]
         options += [discord.SelectOption(label=clip(name, 100), value=name) for name in categories[:24]]
-        self.categories = discord.ui.Select(placeholder="Categories", min_values=1,
-                                            max_values=len(options), options=options)
-        self.mode = discord.ui.Select(options=[discord.SelectOption(label=label, value=value)
-                                               for value, label in MODES.items()])
-        scopes = [discord.SelectOption(label=label, value=value) for value, label in SCOPES.items()
-                  if value != "thread" or self.thread is not None]
+        self.categories = discord.ui.Select(
+            placeholder="Categories", min_values=1, max_values=len(options), options=options
+        )
+        self.mode = discord.ui.Select(
+            options=[discord.SelectOption(label=label, value=value) for value, label in MODES.items()]
+        )
+        scopes = [
+            discord.SelectOption(label=label, value=value)
+            for value, label in SCOPES.items()
+            if value != "thread" or self.thread is not None
+        ]
         self.scope = discord.ui.Select(options=scopes)
-        self.preset = discord.ui.TextInput(required=False, max_length=40,
-                                           placeholder="Rule name, for example reviewers",
-                                           default=preset.name if preset else "")
-        self.add_item(discord.ui.Label(text="Members", description="People or roles to add to every thread",
-                                       component=self.members))
-        self.add_item(discord.ui.Label(text="Categories", description="All categories or a selection",
-                                       component=self.categories))
-        self.add_item(discord.ui.Label(text="Mode", component=self.mode,
-                                       description="Adding now queues the pull immediately"))
+        self.preset = discord.ui.TextInput(
+            required=False,
+            max_length=40,
+            placeholder="Rule name, for example reviewers",
+            default=preset.name if preset else "",
+        )
+        self.add_item(
+            discord.ui.Label(
+                text="Members", description="People or roles to add to every thread", component=self.members
+            )
+        )
+        self.add_item(
+            discord.ui.Label(
+                text="Categories", description="All categories or a selection", component=self.categories
+            )
+        )
+        self.add_item(
+            discord.ui.Label(
+                text="Mode", component=self.mode, description="Adding now queues the pull immediately"
+            )
+        )
         self.add_item(discord.ui.Label(text="Filter", component=self.scope))
-        self.add_item(discord.ui.Label(text="Preset name", description="Optional, required when saving",
-                                       component=self.preset))
+        self.add_item(
+            discord.ui.Label(
+                text="Preset name", description="Optional, required when saving", component=self.preset
+            )
+        )
 
     async def on_submit(self, interaction):
         categories = list(self.categories.values)
         if "*" in categories:
             categories = ["*"]
-        plan = PullPlan(event=self.pulls.bot.publisher.current, guild=self.guild_id,
-                        channel=self.channel_id, thread=self.thread, members=list(self.members.values),
-                        categories=categories, scope=self.scope.values[0], mode=self.mode.values[0],
-                        preset=self.preset.value.strip())
+        plan = PullPlan(
+            event=self.pulls.bot.publisher.current,
+            guild=self.guild_id,
+            channel=self.channel_id,
+            thread=self.thread,
+            members=list(self.members.values),
+            categories=categories,
+            scope=self.scope.values[0],
+            mode=self.mode.values[0],
+            preset=self.preset.value.strip(),
+        )
         await self.pulls.preview(interaction, plan)
 
 
@@ -280,7 +320,7 @@ class Pulls:
         if plan.scope == "thread":
             thread = self.bot.get_channel(plan.thread) if plan.thread else None
             row = store.card_by_message(getattr(thread, "parent_id", 0), getattr(thread, "id", 0))
-            if row is None:
+            if row is None or thread is None:
                 raise ValueError("This thread is not tracked by the archive bot")
             by_identifier = {entry.identifier: entry for entry in catalog.values()}
             entry = by_identifier.get(row[0])
@@ -298,7 +338,8 @@ class Pulls:
             raise ValueError("The competition channel is unavailable")
         for key, entry in sorted(catalog.items()):
             if key[0] != plan.event or not has_challenge_folder(
-                    self.bot.archive, key, getattr(self.bot.publisher, "paths", None)):
+                self.bot.archive, key, getattr(self.bot.publisher, "paths", None)
+            ):
                 continue
             if plan.categories != ["*"] and key[1] not in plan.categories:
                 continue
@@ -313,14 +354,16 @@ class Pulls:
         for ident in plan.members:
             member = self.bot.get_user(ident)
             people.append(member.display_name if member else str(ident))
-        return ("**Pull preview**\n"
-                f"Competition · {plan.event}\n"
-                f"Members · {len(members)} resolved from {len(plan.members)} selections\n"
-                f"Challenges · {len(entries)}\n"
-                f"Filter · {SCOPES[plan.scope]} · Mode · {MODES[plan.mode]}\n"
-                f"Queue ETA · about {eta_seconds(len(entries), len(members))} s\n"
-                f"Preset · {clip(plan.preset, 60) if plan.preset else 'not saved'}\n"
-                "Confirm to queue the pull for this server.")
+        return (
+            "**Pull preview**\n"
+            f"Competition · {plan.event}\n"
+            f"Members · {len(members)} resolved from {len(plan.members)} selections\n"
+            f"Challenges · {len(entries)}\n"
+            f"Filter · {SCOPES[plan.scope]} · Mode · {MODES[plan.mode]}\n"
+            f"Queue ETA · about {eta_seconds(len(entries), len(members))} s\n"
+            f"Preset · {clip(plan.preset, 60) if plan.preset else 'not saved'}\n"
+            "Confirm to queue the pull for this server."
+        )
 
     async def preview(self, interaction, plan):
         guild = self.bot.get_guild(plan.guild)
@@ -328,30 +371,34 @@ class Pulls:
             raise ValueError("The server is unavailable")
         plan.entries = self.resolve(guild, plan)
         if not plan.entries:
-            await interaction.response.send_message("No challenge threads match this filter.",
-                                                    ephemeral=True)
+            await interaction.response.send_message("No challenge threads match this filter.", ephemeral=True)
             return
         members = await self.queue.audience(guild, plan.members)
         if not members:
-            await interaction.response.send_message("None of the selected members can be resolved.",
-                                                    ephemeral=True)
+            await interaction.response.send_message(
+                "None of the selected members can be resolved.", ephemeral=True
+            )
             return
-        await interaction.response.send_message(self.describe(plan, plan.entries, members),
-                                                view=ConfirmView(self, plan, interaction.user.id),
-                                                ephemeral=True)
+        await interaction.response.send_message(
+            self.describe(plan, plan.entries, members),
+            view=ConfirmView(self, plan, interaction.user.id),
+            ephemeral=True,
+        )
 
     async def enqueue(self, interaction, plan, view):
         if plan.mode in {"save", "both"}:
             if not plan.preset:
                 raise ValueError("Name the preset before saving the rule")
-            self.bot.store.save_preset(plan.guild, plan.event, plan.preset, plan.to_json(),
-                                       interaction.user.id)
+            self.bot.store.save_preset(
+                plan.guild, plan.event, plan.preset, plan.to_json(), interaction.user.id
+            )
         job = await self.queue.enqueue(plan, interaction.user.id)
         view.stop()
         await interaction.followup.send(
             f"Queued pull {job} · {len(plan.entries)} threads · "
             f"about {eta_seconds(len(plan.entries), len(plan.members))} s. Follow it with /ctf queue status.",
-            ephemeral=True)
+            ephemeral=True,
+        )
 
     def presets(self, guild_id):
         return self.bot.store.presets(guild_id, self.bot.publisher.current)

@@ -6,10 +6,9 @@ import logging
 import re
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import discord
-from discord import app_commands
 
 from .pull import PullPlan
 
@@ -80,8 +79,9 @@ def alarm_embed(alarm):
         lines.append(f"Mention: <@&{alarm.mention}>")
     lines.append(f"Discord scheduled event: {'on' if alarm.sync_event else 'off'}")
     lines.append(f"Auto-crawl at T-0: {'on' if alarm.auto_crawl else 'off'}")
-    return discord.Embed(title=f"Alarm · {alarm.event_name}", colour=discord.Colour.blurple(),
-                         description="\n".join(lines))
+    return discord.Embed(
+        title=f"Alarm · {alarm.event_name}", colour=discord.Colour.blurple(), description="\n".join(lines)
+    )
 
 
 class EndModal(discord.ui.Modal):
@@ -92,7 +92,9 @@ class EndModal(discord.ui.Modal):
         self.end = discord.ui.Label(
             text="End time",
             description="Same formats as the start time. Leave empty to clear.",
-            component=discord.ui.TextInput(placeholder="2026-01-03 12:00 UTC", default=default, required=False),
+            component=discord.ui.TextInput(
+                placeholder="2026-01-03 12:00 UTC", default=default, required=False
+            ),
         )
         self.add_item(self.end)
 
@@ -128,12 +130,17 @@ class AlarmConfirm(discord.ui.View):
         lines.append(f"Auto-crawl at T-0: {'on' if self.draft['auto_crawl'] else 'off'}")
         if self.draft.get("ctftime_id"):
             lines.append(f"CTFtime: https://ctftime.org/event/{self.draft['ctftime_id']}")
-        return discord.Embed(title="Confirm alarm", colour=discord.Colour.blurple(),
-                             description="\n".join(lines))
+        return discord.Embed(
+            title="Confirm alarm", colour=discord.Colour.blurple(), description="\n".join(lines)
+        )
 
     async def refresh(self, interaction):
-        self.sync_event.style = discord.ButtonStyle.success if self.draft["sync_event"] else discord.ButtonStyle.secondary
-        self.auto_crawl.style = discord.ButtonStyle.success if self.draft["auto_crawl"] else discord.ButtonStyle.secondary
+        self.sync_event.style = (
+            discord.ButtonStyle.success if self.draft["sync_event"] else discord.ButtonStyle.secondary
+        )
+        self.auto_crawl.style = (
+            discord.ButtonStyle.success if self.draft["auto_crawl"] else discord.ButtonStyle.secondary
+        )
         await interaction.response.edit_message(embed=self.embed(), view=self)
 
     @discord.ui.button(label="Sync scheduled event", style=discord.ButtonStyle.secondary)
@@ -155,10 +162,19 @@ class AlarmConfirm(discord.ui.View):
         draft = dict(self.draft)
         alarm_id = uuid.uuid4().hex[:12]
         self.alarms.bot.store.add_alarm(
-            alarm_id, interaction.guild_id, draft["channel"], slugify(draft["name"]), draft["name"],
-            draft["start_at"], draft.get("end_at"), draft.get("ctftime_id"),
-            json.dumps(sorted(draft["offsets"], reverse=True)), draft.get("mention"),
-            draft["sync_event"], draft["auto_crawl"], interaction.user.id,
+            alarm_id,
+            interaction.guild_id,
+            draft["channel"],
+            slugify(draft["name"]),
+            draft["name"],
+            draft["start_at"],
+            draft.get("end_at"),
+            draft.get("ctftime_id"),
+            json.dumps(sorted(draft["offsets"], reverse=True)),
+            draft.get("mention"),
+            draft["sync_event"],
+            draft["auto_crawl"],
+            interaction.user.id,
         )
         for child in self.children:
             child.disabled = True
@@ -169,7 +185,8 @@ class AlarmConfirm(discord.ui.View):
             except discord.HTTPException as error:
                 note = f"\nDiscord scheduled event failed: {error.status}"
         await interaction.response.edit_message(
-            content=f"Alarm saved for {draft['name']} (id {alarm_id}).{note}", embed=self.embed(), view=self)
+            content=f"Alarm saved for {draft['name']} (id {alarm_id}).{note}", embed=self.embed(), view=self
+        )
         self.stop()
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger)
@@ -195,7 +212,9 @@ class AlarmModal(discord.ui.Modal):
         )
         self.channel = discord.ui.Label(
             text="Announcement channel",
-            component=discord.ui.ChannelSelect(channel_types=[discord.ChannelType.text, discord.ChannelType.news]),
+            component=discord.ui.ChannelSelect(
+                channel_types=[discord.ChannelType.text, discord.ChannelType.news]
+            ),
         )
         self.mention = discord.ui.Label(
             text="Mention (optional)",
@@ -204,9 +223,15 @@ class AlarmModal(discord.ui.Modal):
         self.reminders = discord.ui.Label(
             text="Reminders",
             component=discord.ui.Select(
-                min_values=1, max_values=len(OFFSETS), placeholder="Reminder offsets",
-                options=[discord.SelectOption(label=OFFSET_LABELS[value], value=str(value),
-                                              default=value in DEFAULT_OFFSETS) for value in OFFSETS],
+                min_values=1,
+                max_values=len(OFFSETS),
+                placeholder="Reminder offsets",
+                options=[
+                    discord.SelectOption(
+                        label=OFFSET_LABELS[value], value=str(value), default=value in DEFAULT_OFFSETS
+                    )
+                    for value in OFFSETS
+                ],
             ),
         )
         for item in (self.name, self.start, self.channel, self.mention, self.reminders):
@@ -249,7 +274,7 @@ class Alarms:
             raise ValueError("No guild")
         await guild.create_scheduled_event(
             name=f"{draft['name']} starts",
-            start_time=datetime.fromtimestamp(int(draft["start_at"]), tz=timezone.utc),
+            start_time=datetime.fromtimestamp(int(draft["start_at"]), tz=UTC),
             entity_type=discord.EntityType.external,
             location="Discord",
             privacy_level=discord.PrivacyLevel.guild_only,
@@ -296,10 +321,15 @@ class AlarmScheduler:
         if channel is None:
             return
         when = "The event starts now" if offset == 0 else f"The event starts <t:{int(alarm.start_at)}:R>"
-        embed = discord.Embed(title=alarm.event_name, colour=discord.Colour.gold(),
-                              description=f"{reminder_line(offset)} · {when}")
+        embed = discord.Embed(
+            title=alarm.event_name,
+            colour=discord.Colour.gold(),
+            description=f"{reminder_line(offset)} · {when}",
+        )
         embed.add_field(name="Start", value=describe(int(alarm.start_at)))
-        allowed = discord.AllowedMentions(roles=[discord.Object(int(alarm.mention))]) if alarm.mention else None
+        allowed = (
+            discord.AllowedMentions(roles=[discord.Object(int(alarm.mention))]) if alarm.mention else None
+        )
         content = f"<@&{alarm.mention}>" if alarm.mention else None
         try:
             await channel.send(content=content, embed=embed, allowed_mentions=allowed)
@@ -312,9 +342,18 @@ class AlarmScheduler:
         if not (force or int(alarm.auto_crawl or 0)) or not self.bot.settings.feature("pull"):
             return None
         try:
-            plan = PullPlan(event=alarm.event_slug, guild=int(alarm.guild), channel=int(alarm.channel),
-                            thread=None, members=[], categories=["*"], scope="unfinished", mode="now",
-                            preset="", entries=[])
+            plan = PullPlan(
+                event=alarm.event_slug,
+                guild=int(alarm.guild),
+                channel=int(alarm.channel),
+                thread=None,
+                members=[],
+                categories=["*"],
+                scope="unfinished",
+                mode="now",
+                preset="",
+                entries=[],
+            )
             guild = self.bot.get_guild(int(alarm.guild))
             if guild is None:
                 return None

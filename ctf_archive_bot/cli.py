@@ -1,4 +1,5 @@
 """Command line entry points for the archive bot."""
+
 import argparse
 import asyncio
 import json
@@ -14,9 +15,15 @@ def database_info(path):
     connection = sqlite3.connect(path)
     try:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        tables = [row[0] for row in connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
-        counts = {name: connection.execute(f"SELECT count(*) FROM {name}").fetchone()[0] for name in tables}
+        tables = [
+            row[0]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+        ]
+        counts = {}
+        for name in tables:
+            identifier = name.replace('"', '""')
+            query = f'SELECT count(*) FROM "{identifier}"'  # noqa: S608  # SQLite identifiers need double-quote escaping and cannot be bound.
+            counts[name] = connection.execute(query).fetchone()[0]
         integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
     finally:
         connection.close()
@@ -25,7 +32,9 @@ def database_info(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="ctf-archive-bot", description="Discord competition archive")
-    parser.add_argument("--repo", type=Path, default=Path.cwd(), help="bot checkout (default: current directory)")
+    parser.add_argument(
+        "--repo", type=Path, default=Path.cwd(), help="bot checkout (default: current directory)"
+    )
     parser.add_argument("command", choices=["catalog", "run", "db", "commands"])
     parser.add_argument("--local", action="store_true", help="skip the configured Git remote")
     args = parser.parse_args(argv)
@@ -40,13 +49,23 @@ def main(argv=None):
         print(json.dumps(database_info(config.ensure_database(settings)), indent=2))
         return
     if args.command == "catalog":
-        result = reconcile(settings.repo, settings.archive, settings.remote, settings.branch,
-                           settings.publish, settings.first_number)
-        print(f"Local catalog · {len(result.entries)} challenges, {result.added} added, "
-              f"{result.changed} changed.")
+        result = reconcile(
+            settings.repo,
+            settings.archive,
+            settings.remote,
+            settings.branch,
+            settings.publish,
+            settings.first_number,
+        )
+        print(
+            f"Local catalog · {len(result.entries)} challenges, {result.added} added, "
+            f"{result.changed} changed."
+        )
         if settings.remote:
-            print(f"Git comparison · {result.device_only} device only, {result.from_remote} upstream only, "
-                  f"{result.different} different. Catalog pushed: {result.github_changed}.")
+            print(
+                f"Git comparison · {result.device_only} device only, {result.from_remote} upstream only, "
+                f"{result.different} different. Catalog pushed: {result.github_changed}."
+            )
         return
     try:
         config.require_bot(settings)
@@ -54,6 +73,7 @@ def main(argv=None):
         parser.error(str(exc))
     config.ensure_database(settings)
     from .bot import Bot
+
     if args.command == "commands":
         asyncio.run(Bot(settings).publish_commands())
         return
@@ -62,8 +82,7 @@ def main(argv=None):
 
 
 def legacy_main():
-    print("ctf-tidy is deprecated; use ctf-archive-bot. The old name is removed in v2.0.0.",
-          file=sys.stderr)
+    print("ctf-tidy is deprecated; use ctf-archive-bot. The old name is removed in v2.0.0.", file=sys.stderr)
     main()
 
 

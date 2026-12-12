@@ -1,4 +1,5 @@
 """Upload archive packages to Cloudflare R2 over SigV4 and hand out presigned links."""
+
 import hashlib
 import hmac
 import http.client
@@ -32,7 +33,7 @@ class R2Config:
 
 
 def _signing_key(secret_key, date):
-    key = f"AWS4{secret_key}".encode("utf-8")
+    key = f"AWS4{secret_key}".encode()
     for part in (date, REGION, SERVICE, "aws4_request"):
         key = hmac.new(key, part.encode("utf-8"), hashlib.sha256).digest()
     return key
@@ -44,8 +45,9 @@ def _signature(config, amz_date, canonical):
     scope = f"{date}/{REGION}/{SERVICE}/aws4_request"
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     string_to_sign = f"{ALGORITHM}\n{amz_date}\n{scope}\n{digest}"
-    signature = hmac.new(_signing_key(config.secret_key, date),
-                         string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    signature = hmac.new(
+        _signing_key(config.secret_key, date), string_to_sign.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
     return scope, signature
 
 
@@ -78,22 +80,26 @@ def put_file(config, source, key, timeout=300.0):
     amz_date = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     scheme, host, path = _target(config, key)
     signed_headers = "host;x-amz-content-sha256;x-amz-date"
-    canonical = "\n".join([
-        "PUT",
-        path,
-        "",
-        f"host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n",
-        signed_headers,
-        payload_hash,
-    ])
+    canonical = "\n".join(
+        [
+            "PUT",
+            path,
+            "",
+            f"host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n",
+            signed_headers,
+            payload_hash,
+        ]
+    )
     scope, signature = _signature(config, amz_date, canonical)
     headers = {
         "Host": host,
         "Content-Length": str(size),
         "x-amz-content-sha256": payload_hash,
         "x-amz-date": amz_date,
-        "Authorization": (f"{ALGORITHM} Credential={config.access_key}/{scope}, "
-                          f"SignedHeaders={signed_headers}, Signature={signature}"),
+        "Authorization": (
+            f"{ALGORITHM} Credential={config.access_key}/{scope}, "
+            f"SignedHeaders={signed_headers}, Signature={signature}"
+        ),
     }
     connection_class = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
     connection = connection_class(host, timeout=timeout)
@@ -107,7 +113,8 @@ def put_file(config, source, key, timeout=300.0):
     except (BrokenPipeError, ConnectionResetError) as error:
         raise PublishError(
             f"R2 PUT {key} failed: the bucket closed the connection before reading the {size} byte "
-            f"body ({error}); the access key likely may not write to {config.bucket}") from None
+            f"body ({error}); the access key likely may not write to {config.bucket}"
+        ) from None
     except OSError as error:
         raise PublishError(f"R2 PUT {key} failed: {error}") from None
     finally:
@@ -132,14 +139,16 @@ def presign_get(config, key, expires=604800):
     }
     scheme, host, path = _target(config, key)
     query = _query_text(params.items())
-    canonical = "\n".join([
-        "GET",
-        path,
-        query,
-        f"host:{host}\n",
-        "host",
-        UNSIGNED_PAYLOAD,
-    ])
+    canonical = "\n".join(
+        [
+            "GET",
+            path,
+            query,
+            f"host:{host}\n",
+            "host",
+            UNSIGNED_PAYLOAD,
+        ]
+    )
     _, signature = _signature(config, amz_date, canonical)
     return f"{scheme}://{host}{path}?{query}&X-Amz-Signature={signature}"
 

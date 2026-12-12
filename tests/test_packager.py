@@ -1,19 +1,27 @@
-import gzip
-import io
 import hashlib
+import io
 import json
 import tarfile
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from ctf_archive_bot.packaging import build_package
 from ctf_archive_bot.thread_log import render
 
 EVENT = "10-test-event"
 BASE = "10-test-event/web/Example Challenge"
+
+
+def read_member(tar, name: str) -> bytes:
+    stream = tar.extractfile(name)
+    if stream is None:
+        raise AssertionError(f"missing regular archive member {name!r}")
+    with stream:
+        return stream.read()
 
 
 class PackagerTests(unittest.TestCase):
@@ -35,7 +43,7 @@ class PackagerTests(unittest.TestCase):
         self.generated = "2026-01-02T03:04:05Z"
 
     def build(self, **overrides):
-        options = {
+        options: dict[str, Any] = {
             "event": EVENT,
             "scope": "all",
             "entries": [(self.key, "solved")],
@@ -102,7 +110,7 @@ class PackagerTests(unittest.TestCase):
     def test_manifest_hashes_match_tar_bytes_and_truncated_log_is_recorded(self):
         messages = [
             SimpleNamespace(
-                created_at=datetime(2026, 1, 2, 3, 4, second, tzinfo=timezone.utc),
+                created_at=datetime(2026, 1, 2, 3, 4, second, tzinfo=UTC),
                 author=SimpleNamespace(display_name="Alice", id=123456789012345678),
                 content=f"message {second} <@123456789012345678>",
                 attachments=[],
@@ -145,14 +153,16 @@ class PackagerTests(unittest.TestCase):
         self.assertEqual(result["files"], len(expected_paths))
 
         with tarfile.open(self.destination, "r:gz") as tar:
-            stored_manifest = json.loads(tar.extractfile("10-test-event/manifest.json").read())
+            stored_manifest = json.loads(read_member(tar, "10-test-event/manifest.json"))
             self.assertEqual(stored_manifest, manifest)
-            thread_log = tar.extractfile("10-test-event/" + challenge["dir"] + "/thread_log.md").read().decode("utf-8")
+            thread_log = read_member(tar, "10-test-event/" + challenge["dir"] + "/thread_log.md").decode(
+                "utf-8"
+            )
             self.assertIn("Showing 5 of 7 messages", thread_log)
             self.assertIn("truncated: yes", thread_log)
             for row in challenge["files"]:
                 member = tar.extractfile("10-test-event/" + challenge["dir"] + "/" + row["path"])
-                self.assertIsNotNone(member)
+                assert member is not None
                 data = member.read()
                 self.assertEqual(len(data), row["bytes"])
                 self.assertEqual(hashlib.sha256(data).hexdigest(), row["sha256"])
@@ -172,12 +182,12 @@ class PackagerTests(unittest.TestCase):
         placeholder = b"No README.md was archived for this challenge.\n"
 
         with tarfile.open(self.destination, "r:gz") as tar:
-            stored = tar.extractfile(BASE + "/README.md").read()
+            stored = read_member(tar, BASE + "/README.md")
         self.assertEqual(stored, placeholder)
         self.assertEqual(stored.count(b"\n"), 1)
-        readme_row = [
+        readme_row = next(
             row for row in result["manifest"]["challenges"][0]["files"] if row["path"] == "README.md"
-        ][0]
+        )
         self.assertEqual(readme_row["bytes"], len(placeholder))
         self.assertEqual(readme_row["sha256"], hashlib.sha256(placeholder).hexdigest())
 

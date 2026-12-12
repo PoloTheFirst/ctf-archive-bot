@@ -1,4 +1,5 @@
 """The solve message shows the submitted flag."""
+
 import asyncio
 import unittest
 from types import SimpleNamespace
@@ -22,8 +23,10 @@ class AnnounceTests(unittest.TestCase):
     def flow(self):
         thread = FakeThread()
         card = SimpleNamespace(message=55)
-        bot = SimpleNamespace(store=SimpleNamespace(card=lambda parent, ident: card),
-                              fetch_channel=AsyncMock(return_value=thread))
+        bot = SimpleNamespace(
+            store=SimpleNamespace(card=lambda parent, ident: card),
+            fetch_channel=AsyncMock(return_value=thread),
+        )
         flow = object.__new__(submissions.Submissions)
         flow.bot = bot
         return flow, thread

@@ -11,6 +11,7 @@ Every tar member is written with mtime=0, uid=gid=0, empty user and group
 names, normalised modes and a sorted member order. Two builds from the same
 inputs and the same generated_at value are byte-identical.
 """
+
 from __future__ import annotations
 
 import gzip
@@ -22,7 +23,7 @@ import re
 import tarfile
 import tempfile
 from collections.abc import Iterable, Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .archive import challenge_id, release_folder
@@ -39,7 +40,7 @@ PLACEHOLDER_README = b"No README.md was archived for this challenge.\n"
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc).replace(microsecond=0)
+    return datetime.now(UTC).replace(microsecond=0)
 
 
 def _iso_utc(value: datetime | str | None) -> str:
@@ -55,8 +56,8 @@ def _iso_utc(value: datetime | str | None) -> str:
         except ValueError as exc:
             raise ValueError("generated_at must be an ISO-8601 timestamp") from exc
     if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _event_slug(event: str) -> str:
@@ -127,8 +128,9 @@ def _attachment_files(folder: Path, destination: Path) -> list[Path]:
     return found
 
 
-
-def _attachment_entries(folder: Path, destination: Path) -> list[tuple[tuple[str, ...], bytes | Path, int, str]]:
+def _attachment_entries(
+    folder: Path, destination: Path
+) -> list[tuple[tuple[str, ...], bytes | Path, int, str]]:
     """Return attachment payloads keyed by safe relative parts.
 
     Files already stored below attachments/ keep that layout; loose files in
@@ -152,7 +154,9 @@ def _attachment_entries(folder: Path, destination: Path) -> list[tuple[tuple[str
                         if stream is None:
                             continue
                         payload = stream.read()
-                        entries.append((tuple(raw_parts), payload, len(payload), hashlib.sha256(payload).hexdigest()))
+                        entries.append(
+                            (tuple(raw_parts), payload, len(payload), hashlib.sha256(payload).hexdigest())
+                        )
             except (tarfile.TarError, OSError) as exc:
                 raise ValueError(f"Cannot read {bundle}: {exc}") from exc
             continue
@@ -175,9 +179,7 @@ def _sha256_file(path: Path) -> str:
 
 def _member_name(name: str) -> str:
     parts = name.split("/")
-    if not name or name.startswith("/") or "\\" in name or any(
-        part in ("", ".", "..") for part in parts
-    ):
+    if not name or name.startswith("/") or "\\" in name or any(part in ("", ".", "..") for part in parts):
         raise ValueError(f"Unsafe archive member name: {name!r}")
     return name
 
@@ -213,10 +215,11 @@ def build_package(
 
     rows: list[tuple[tuple[str, str, str], str]] = []
     seen_keys: set[tuple[str, str, str]] = set()
-    for key, status in entries:
-        key = tuple(key)
-        if len(key) != 3 or not all(isinstance(part, str) for part in key):
+    for raw_key, status in entries:
+        parts = tuple(raw_key)
+        if len(parts) != 3 or not all(isinstance(part, str) for part in parts):
             raise ValueError("entries keys must be (event, category, name) tuples")
+        key = (parts[0], parts[1], parts[2])
         if key[0] != event:
             continue
         if status not in STATUSES:
@@ -256,9 +259,7 @@ def build_package(
     for key, status in rows:
         _, category, name = key
         category_dir = category_dirs[category]
-        challenge_dir = _disambiguate(
-            safe_challenge_dir_name(name).name, used_challenge_dirs[category]
-        )
+        challenge_dir = _disambiguate(safe_challenge_dir_name(name).name, used_challenge_dirs[category])
         relative_dir = f"{category_dir}/{challenge_dir}"
         add_directory(f"{event_slug}/{category_dir}")
         add_directory(f"{event_slug}/{relative_dir}")
@@ -272,7 +273,9 @@ def build_package(
             raise ValueError(f"Challenge folder escapes the archive: {folder}") from exc
 
         readme = folder / "README.md"
-        readme_bytes = readme.read_bytes() if readme.is_file() and not readme.is_symlink() else PLACEHOLDER_README
+        readme_bytes = (
+            readme.read_bytes() if readme.is_file() and not readme.is_symlink() else PLACEHOLDER_README
+        )
 
         challenge_files: list[tuple[str, bytes | Path, int, str]] = [
             ("README.md", readme_bytes, len(readme_bytes), hashlib.sha256(readme_bytes).hexdigest())
@@ -297,10 +300,7 @@ def build_package(
         used_attachment_paths: set[str] = set()
         attachment_dirs: set[str] = set()
         for parts, payload, size, digest in _attachment_entries(folder, destination):
-            safe_parts = tuple(
-                safe_path_component(part, preserve_extension=True).name
-                for part in parts
-            )
+            safe_parts = tuple(safe_path_component(part, preserve_extension=True).name for part in parts)
             safe_relative = _unique_attachment_path(("attachments", *safe_parts), used_attachment_paths)
             challenge_files.append((safe_relative, payload, size, digest))
             pieces = safe_relative.split("/")
@@ -347,19 +347,15 @@ def build_package(
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.is_symlink():
         raise ValueError("destination must not be a symlink")
-    descriptor, staging_name = tempfile.mkstemp(
-        prefix=".package-", suffix=".tar.gz", dir=destination.parent
-    )
+    descriptor, staging_name = tempfile.mkstemp(prefix=".package-", suffix=".tar.gz", dir=destination.parent)
     staging = Path(staging_name)
     try:
         with (
             os.fdopen(descriptor, "wb") as raw,
-            gzip.GzipFile(
-                filename="", mode="wb", mtime=0, compresslevel=6, fileobj=raw
-            ) as compressed,
+            gzip.GzipFile(filename="", mode="wb", mtime=0, compresslevel=6, fileobj=raw) as compressed,
             tarfile.open(fileobj=compressed, mode="w|", format=tarfile.GNU_FORMAT) as tar,
         ):
-            for _, (name, payload, size, is_directory) in sorted(
+            for _, (name, member_data, size, is_directory) in sorted(
                 members.items(), key=lambda item: item[1][0]
             ):
                 info = tarfile.TarInfo(name=name)
@@ -378,10 +374,12 @@ def build_package(
                 info.type = tarfile.REGTYPE
                 info.mode = 0o644
                 info.size = size
-                if isinstance(payload, bytes):
-                    tar.addfile(info, io.BytesIO(payload))
+                if member_data is None:
+                    raise ValueError("Missing regular archive entry content")
+                if isinstance(member_data, bytes):
+                    tar.addfile(info, io.BytesIO(member_data))
                 else:
-                    with payload.open("rb") as stream:
+                    with member_data.open("rb") as stream:
                         tar.addfile(info, stream)
         os.replace(staging, destination)
     except BaseException:

@@ -1,4 +1,5 @@
 """Read competition directories and produce a deterministic, publishable catalog."""
+
 import fcntl
 import hashlib
 import json
@@ -26,7 +27,10 @@ def component(value):
 
 
 def competition_number(name):
-    return int(EVENT.match(name)[1])
+    match = EVENT.match(name)
+    if match is None:
+        raise ValueError("Competition name must start with an event number")
+    return int(match[1])
 
 
 def competition_order(name):
@@ -34,8 +38,10 @@ def competition_order(name):
 
 
 def children(folder):
-    return sorted((p for p in folder.iterdir() if not p.name.startswith(".")
-                   and not p.is_symlink() and p.is_dir()), key=lambda p: p.name)
+    return sorted(
+        (p for p in folder.iterdir() if not p.name.startswith(".") and not p.is_symlink() and p.is_dir()),
+        key=lambda p: p.name,
+    )
 
 
 def release_folder(root, key, paths=None):
@@ -55,7 +61,7 @@ def has_challenge_folder(root, key, paths=None):
 
 def replaced_paths(root, catalog, live_keys, paths=None):
     """Find former paths whose challenge now exists under another category in the same event."""
-    by_name = {}
+    by_name: dict[tuple[str, str], list[Key]] = {}
     for event, category, name in live_keys:
         by_name.setdefault((event, name), []).append((event, category, name))
     for old in catalog:
@@ -129,8 +135,9 @@ def release_files(folder):
     files = {}
     for path in folder.iterdir():
         name = path.name
-        if name != "README.md" and (name.startswith(".") or
-                (path.suffix.lower() not in MEDIA and not name.lower().endswith(PACKAGES))):
+        if name != "README.md" and (
+            name.startswith(".") or (path.suffix.lower() not in MEDIA and not name.lower().endswith(PACKAGES))
+        ):
             continue
         info = path.lstat()
         if stat.S_ISREG(info.st_mode):
@@ -182,7 +189,9 @@ def scan(root, copies, first_number=0):
                             entries[key], prompt = result
                             atomic_write(copies.joinpath(*key, "README.md"), prompt)
         except BlockingIOError:
-            raise RuntimeError(f"The crawler is updating {event.name}. Retry refresh when it finishes.") from None
+            raise RuntimeError(
+                f"The crawler is updating {event.name}. Retry refresh when it finishes."
+            ) from None
     return entries
 
 

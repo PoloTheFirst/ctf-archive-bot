@@ -4,7 +4,7 @@ Status: **plan only, nothing implemented**. Recorded 2026-12-09 as part of the 1
 
 Delivery today is a presigned Cloudflare R2 link inside the ready card (`downloads.deliver()` at ctf_archive_bot/downloads.py:274 calls `publish.publish_package()` at ctf_archive_bot/publish.py:147). This plan moves package payloads to GitHub Releases and adds a git archive for write-ups and flag digests. Nothing in it ships.
 
-Repo under change: this checkout (ctf-archive-bot, branch main). Live host: /home/polo01/Projects/ctf-archive-bot-deploy, systemd user unit ctf-archive-bot.service, health at http://127.0.0.1:8788/health.
+Repo under change: this checkout (ctf-archive-bot, branch main). Live host: $HOME/Projects/ctf-archive-bot-deploy, systemd user unit ctf-archive-bot.service, health at http://127.0.0.1:8788/health.
 
 ---
 

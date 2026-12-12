@@ -1,4 +1,5 @@
 """Flag and write-up intake: modals, review card, thread announcement and archive accept."""
+
 import hashlib
 import io
 import json
@@ -55,6 +56,8 @@ def expand_text(text, limit=EXPAND_CHARS):
     if current.strip():
         pieces.append(current)
     return [piece for piece in pieces if piece.strip()]
+
+
 SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -79,6 +82,7 @@ class Submissions:
     def catalog(self):
         from .archive import read_catalog
         from .sync import CATALOG
+
         return read_catalog(self.bot.settings.runtime / CATALOG, self.bot.first_number)
 
     def entry(self, text):
@@ -90,12 +94,15 @@ class Submissions:
     async def open_modal(self, interaction, key, flag="", note=""):
         entry = self.entry(key)
         if entry is None:
-            await interaction.response.send_message("That challenge is not in the local catalog. Try /ctf refresh.",
-                                                    ephemeral=True)
+            await interaction.response.send_message(
+                "That challenge is not in the local catalog. Try /ctf refresh.", ephemeral=True
+            )
             return
         parent = self.bot.available(interaction).get(entry.key[0])
         if parent is None:
-            await interaction.response.send_message("You need access to that competition channel.", ephemeral=True)
+            await interaction.response.send_message(
+                "You need access to that competition channel.", ephemeral=True
+            )
             return
         await interaction.response.send_modal(FlagModal(self, entry, parent, flag, note))
 
@@ -113,11 +120,13 @@ class Submissions:
         cipher, nonce = self.vault.seal(flag)
         digest = crypto.digest(flag)
         try:
-            ident = bot.store.add_submission(parent.id, entry.identifier, interaction.user.id, digest,
-                                             cipher, nonce, note)
+            ident = bot.store.add_submission(
+                parent.id, entry.identifier, interaction.user.id, digest, cipher, nonce, note
+            )
         except sqlite3.IntegrityError:
-            raise ValueError("This challenge already has a confirmed flag. "
-                             "A manager can run /ctf flag revert first.") from None
+            raise ValueError(
+                "This challenge already has a confirmed flag. A manager can run /ctf flag revert first."
+            ) from None
         bot.store.audit(interaction.user.id, "flag.confirm", marker(entry), f"submission={ident}")
         async with bot.work:
             link = await bot.publisher.apply_status(parent, entry, target, invoker=interaction.user.id)
@@ -134,9 +143,11 @@ class Submissions:
             log.warning("Cannot announce the solve for %s", entry.key)
             return
         who = getattr(interaction.user, "display_name", interaction.user.name)
-        lines = [f"{STATES[target][1]} **{clean_text(entry.key[2], 120)}** solved by "
-                 f"{clean_text(who, 60)} · <t:{int(time.time())}:f>",
-                 f"Flag · {clean_text(flag, MAX_FLAG)}" if flag else f"Flag sha256 · {digest[:16]}…"]
+        lines = [
+            f"{STATES[target][1]} **{clean_text(entry.key[2], 120)}** solved by "
+            f"{clean_text(who, 60)} · <t:{int(time.time())}:f>",
+            f"Flag · {clean_text(flag, MAX_FLAG)}" if flag else f"Flag sha256 · {digest[:16]}…",
+        ]
         if note:
             lines.append(f"> {clean_text(note, 400)}")
         lines.append("Write-up is optional: /ctf writeup opens the form.")
@@ -153,8 +164,9 @@ class Submissions:
             return
         submission = self.bot.store.active_submission(parent.id, entry.identifier)
         if submission is None:
-            await interaction.response.send_message("No confirmed flag is recorded for this challenge.",
-                                                    ephemeral=True)
+            await interaction.response.send_message(
+                "No confirmed flag is recorded for this challenge.", ephemeral=True
+            )
             return
         cipher, nonce, digest = self.bot.store.flag_material(submission.id)
         plain = self.vault.open(cipher, nonce)
@@ -174,15 +186,17 @@ class Submissions:
             return
         self.bot.store.audit(interaction.user.id, "flag.revert", marker(entry), clean_text(reason, 300))
         async with self.bot.work:
-            link = await self.bot.publisher.apply_status(parent, entry, "unfinished",
-                                                         invoker=interaction.user.id)
+            link = await self.bot.publisher.apply_status(
+                parent, entry, "unfinished", invoker=interaction.user.id
+            )
         await interaction.response.send_message(f"Reverted. [Open the thread]({link})", ephemeral=True)
 
     async def stage_writeup(self, interaction, entry, parent, body, link, visibility, files):
         bot = self.bot
         who = getattr(interaction.user, "display_name", interaction.user.name)
-        ident = bot.store.add_writeup(parent.id, entry.identifier, interaction.user.id, clean_text(who, 60),
-                                      body, visibility, link)
+        ident = bot.store.add_writeup(
+            parent.id, entry.identifier, interaction.user.id, clean_text(who, 60), body, visibility, link
+        )
         folder = bot.settings.runtime / "inbox" / str(ident)
         folder.mkdir(parents=True, exist_ok=True)
         staged = []
@@ -241,8 +255,9 @@ class Submissions:
         if record.state != "posted":
             raise ValueError(f"This write-up is already {record.state}.")
         key = self.key_for(record.challenge)
-        folder = release_folder(self.bot.archive, key,
-                                getattr(getattr(self.bot, "publisher", None), "paths", None))
+        folder = release_folder(
+            self.bot.archive, key, getattr(getattr(self.bot, "publisher", None), "paths", None)
+        )
         if not has_challenge_folder(self.bot.archive, key, getattr(self.bot.publisher, "paths", None)):
             raise ValueError("The challenge folder has moved or disappeared.")
         slug = f"writeup-{writeup_id}"
@@ -261,8 +276,13 @@ class Submissions:
             if text:
                 sections.append(f"## {name}\n\n{text}")
         document.write_text("\n\n".join(sections) + "\n", encoding="utf-8")
-        files.append({"path": f"writeups/{slug}/writeup.md", "bytes": document.stat().st_size,
-                      "sha256": hashlib.sha256(document.read_bytes()).hexdigest()})
+        files.append(
+            {
+                "path": f"writeups/{slug}/writeup.md",
+                "bytes": document.stat().st_size,
+                "sha256": hashlib.sha256(document.read_bytes()).hexdigest(),
+            }
+        )
         self.record_manifest(folder, record, slug, files)
         self.bot.store.settle_writeup(writeup_id, "accepted", str(target.relative_to(self.bot.repo)), actor)
         self.bot.store.audit(actor, "writeup.accept", f"writeup:{writeup_id}", str(target))
@@ -270,12 +290,22 @@ class Submissions:
 
     def record_manifest(self, folder, record, slug, files):
         path = folder / "manifest.json"
-        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {
-            "schema": "ctf-archive-bot/manifest@1"}
+        data = (
+            json.loads(path.read_text(encoding="utf-8"))
+            if path.is_file()
+            else {"schema": "ctf-archive-bot/manifest@1"}
+        )
         writeups = [item for item in data.get("writeups", []) if isinstance(item, dict)]
-        writeups.append({"slug": slug, "author": clean_text(record.author_name, 60) or "anonymous",
-                         "created_at": record.created_at, "visibility": record.visibility,
-                         "link": record.link, "files": files})
+        writeups.append(
+            {
+                "slug": slug,
+                "author": clean_text(record.author_name, 60) or "anonymous",
+                "created_at": record.created_at,
+                "visibility": record.visibility,
+                "link": record.link,
+                "files": files,
+            }
+        )
         data["writeups"] = writeups[-50:]
         atomic_write(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode())
 
@@ -293,9 +323,16 @@ class WriteupChoice(discord.ui.View):
         self.message = None
         select = discord.ui.Select(
             placeholder="Choose a write-up",
-            options=[discord.SelectOption(label=clip(f"#{record.id} · {record.author_name or 'anonymous'} · "
-                                                     f"{record.visibility}", 100), value=str(index))
-                     for index, record in enumerate(self.records)])
+            options=[
+                discord.SelectOption(
+                    label=clip(
+                        f"#{record.id} · {record.author_name or 'anonymous'} · {record.visibility}", 100
+                    ),
+                    value=str(index),
+                )
+                for index, record in enumerate(self.records)
+            ],
+        )
 
         async def choose(interaction):
             self.stop()
@@ -323,14 +360,26 @@ class FlagModal(discord.ui.Modal):
     def __init__(self, flow, entry, parent, flag="", note=""):
         super().__init__(title=clip("Submit flag · " + entry.key[2], 45), timeout=900)
         self.flow, self.entry, self.parent = flow, entry, parent
-        self.flag = discord.ui.TextInput(placeholder="flag{...}", max_length=MAX_FLAG, required=True,
-                                         default=flag)
-        self.note = discord.ui.TextInput(style=discord.TextStyle.paragraph, required=False, max_length=500,
-                                         default=note)
-        self.add_item(discord.ui.Label(text="Flag", component=self.flag,
-                                       description="Only its signature and an encrypted copy are stored."))
-        self.add_item(discord.ui.Label(text="How you got it", component=self.note,
-                                       description="Optional. Shown in the challenge thread."))
+        self.flag = discord.ui.TextInput(
+            placeholder="flag{...}", max_length=MAX_FLAG, required=True, default=flag
+        )
+        self.note = discord.ui.TextInput(
+            style=discord.TextStyle.paragraph, required=False, max_length=500, default=note
+        )
+        self.add_item(
+            discord.ui.Label(
+                text="Flag",
+                component=self.flag,
+                description="Only its signature and an encrypted copy are stored.",
+            )
+        )
+        self.add_item(
+            discord.ui.Label(
+                text="How you got it",
+                component=self.note,
+                description="Optional. Shown in the challenge thread.",
+            )
+        )
 
     async def on_submit(self, interaction):
         await self.flow.review(interaction, self.entry, self.parent, self.flag.value, self.note.value)
@@ -344,12 +393,14 @@ class ReviewView(discord.ui.View):
 
     def content(self, user):
         target = status_for(self.flow.bot, self.entry.key)
-        return (f"Confirm the flag for **{discord.utils.escape_markdown(self.entry.key[2])}**\n"
-                f"sha256 · `{crypto.digest(self.flag)[:16]}…` · {len(self.flag)} characters\n"
-                f"Status after confirmation · **{STATES[target][0]}**\n"
-                f"The thread is renamed to `{clip(title(self.entry, target), 98)}` "
-                f"and you are recorded as the solver.\n"
-                f"Write-ups are optional and never change the status. This card expires in 15 minutes.")
+        return (
+            f"Confirm the flag for **{discord.utils.escape_markdown(self.entry.key[2])}**\n"
+            f"sha256 · `{crypto.digest(self.flag)[:16]}…` · {len(self.flag)} characters\n"
+            f"Status after confirmation · **{STATES[target][0]}**\n"
+            f"The thread is renamed to `{clip(title(self.entry, target), 98)}` "
+            f"and you are recorded as the solver.\n"
+            f"Write-ups are optional and never change the status. This card expires in 15 minutes."
+        )
 
     async def interaction_check(self, interaction):
         if self.owner is None:
@@ -366,13 +417,15 @@ class ReviewView(discord.ui.View):
             return
         self.stop()
         await interaction.edit_original_response(
-            content=f"Recorded. [Open the challenge thread]({link})", view=None)
+            content=f"Recorded. [Open the challenge thread]({link})", view=None
+        )
 
     @discord.ui.button(label="Edit", style=discord.ButtonStyle.secondary)
     async def edit(self, interaction, button):
         await drop_components(interaction)
         await interaction.response.send_modal(
-            FlagModal(self.flow, self.entry, self.parent, self.flag, self.note))
+            FlagModal(self.flow, self.entry, self.parent, self.flag, self.note)
+        )
         self.stop()
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger)
@@ -385,30 +438,46 @@ class WriteupModal(discord.ui.Modal):
     def __init__(self, flow, entry, parent):
         super().__init__(title=clip("Write-up · " + entry.key[2], 45), timeout=1800)
         self.flow, self.entry, self.parent = flow, entry, parent
-        self.body = discord.ui.TextInput(style=discord.TextStyle.paragraph, required=True, max_length=4000,
-                                         placeholder="Approach, dead ends, the script that solved it…")
+        self.body = discord.ui.TextInput(
+            style=discord.TextStyle.paragraph,
+            required=True,
+            max_length=4000,
+            placeholder="Approach, dead ends, the script that solved it…",
+        )
         self.link = discord.ui.TextInput(required=False, max_length=500, placeholder="https://…")
-        self.visibility = discord.ui.Select(options=[
-            discord.SelectOption(label="Public in the thread", value="public", default=True),
-            discord.SelectOption(label="Managers only", value="managers")])
+        self.visibility = discord.ui.Select(
+            options=[
+                discord.SelectOption(label="Public in the thread", value="public", default=True),
+                discord.SelectOption(label="Managers only", value="managers"),
+            ]
+        )
         self.files = discord.ui.FileUpload(required=False, max_values=MAX_FILES)
         self.add_item(discord.ui.Label(text="Write-up", component=self.body))
         self.add_item(discord.ui.Label(text="Link", component=self.link, description="Optional."))
         self.add_item(discord.ui.Label(text="Visibility", component=self.visibility))
-        self.add_item(discord.ui.Label(text="Attachments", component=self.files,
-                                       description="Up to 2 files, 20 MB in total."))
+        self.add_item(
+            discord.ui.Label(
+                text="Attachments", component=self.files, description="Up to 2 files, 20 MB in total."
+            )
+        )
 
     async def on_submit(self, interaction):
         await interaction.response.defer(ephemeral=True)
         visibility = self.visibility.values[0] if self.visibility.values else "public"
         try:
-            ident = await self.flow.stage_writeup(interaction, self.entry, self.parent, self.body.value,
-                                                  self.link.value or None, visibility,
-                                                  list(self.files.values or []))
+            ident = await self.flow.stage_writeup(
+                interaction,
+                self.entry,
+                self.parent,
+                self.body.value,
+                self.link.value or None,
+                visibility,
+                list(self.files.values or []),
+            )
         except ValueError as exc:
             await interaction.followup.send(str(exc)[:1500], ephemeral=True)
             return
         await interaction.followup.send(
             f"Write-up #{ident} posted. A manager can archive it with /ctf writeup accept id:{ident}.",
-            ephemeral=True)
-
+            ephemeral=True,
+        )

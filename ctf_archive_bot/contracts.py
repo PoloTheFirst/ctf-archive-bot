@@ -1,4 +1,5 @@
 """Validated command payloads. Discord modals and the Control API share these models."""
+
 import base64
 import binascii
 from typing import Literal
@@ -189,6 +190,7 @@ class BroadcastChannels(Payload):
         if any(not isinstance(item, int) or item <= 0 for item in value):
             raise ValueError("channel ids must be positive integers")
         return list(dict.fromkeys(value))
+
 
 class ChallengeAttachment(Payload):
     """One inline starter-post file; the console uploads bytes, never a server path."""

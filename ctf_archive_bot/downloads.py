@@ -25,7 +25,7 @@ ATTACH_LIMIT = 8 * 1024 * 1024
 def sweep_packages(directory, ttl_hours=PACKAGE_TTL_HOURS, now=None):
     """Delete packaged archives older than the retention window."""
     cutoff = int(time.time() if now is None else now) - max(1, int(ttl_hours)) * 3600
-    removed = []
+    removed: list[str] = []
     folder = Path(directory)
     if not folder.is_dir():
         return removed
@@ -62,15 +62,19 @@ class DownloadForm(discord.ui.View):
         return sorted({key[1] for key in self.entries if key[0] == self.event})
 
     def challenges(self):
-        return sorted(key[2] for key in self.entries
-                      if key[0] == self.event and key[1] == self.category_value)
+        return sorted(
+            key[2] for key in self.entries if key[0] == self.event and key[1] == self.category_value
+        )
 
     def render(self):
         self.clear_items()
         self.competition = discord.ui.Select(
             placeholder="Competition",
-            options=[discord.SelectOption(label=event, value=event, default=event == self.event)
-                     for event in self.events])
+            options=[
+                discord.SelectOption(label=event, value=event, default=event == self.event)
+                for event in self.events
+            ],
+        )
         self.competition.callback = self.pick_competition
         self.add_item(self.competition)
         if self.scope_value == "challenge":
@@ -79,31 +83,47 @@ class DownloadForm(discord.ui.View):
                 self.category_value = categories[0] if categories else None
                 self.challenge_value = None
             self.category = discord.ui.Select(
-                placeholder="Category", disabled=not categories,
-                options=[discord.SelectOption(label=name, value=name, default=name == self.category_value)
-                         for name in categories[:25]] or [discord.SelectOption(label="No category", value="-")])
+                placeholder="Category",
+                disabled=not categories,
+                options=[
+                    discord.SelectOption(label=name, value=name, default=name == self.category_value)
+                    for name in categories[:25]
+                ]
+                or [discord.SelectOption(label="No category", value="-")],
+            )
             self.category.callback = self.pick_category
             self.add_item(self.category)
             names = self.challenges()[:25]
             self.challenge = discord.ui.Select(
-                placeholder="Challenge", disabled=not names,
-                options=[discord.SelectOption(label=name, value=name, default=name == self.challenge_value)
-                         for name in names] or [discord.SelectOption(label="No challenge", value="-")])
+                placeholder="Challenge",
+                disabled=not names,
+                options=[
+                    discord.SelectOption(label=name, value=name, default=name == self.challenge_value)
+                    for name in names
+                ]
+                or [discord.SelectOption(label="No challenge", value="-")],
+            )
             self.challenge.callback = self.pick_challenge
             self.add_item(self.challenge)
         else:
             self.scope = discord.ui.Select(
                 placeholder="Scope",
-                options=[discord.SelectOption(label=label, value=value, default=value == self.scope_value)
-                         for value, label in SCOPES.items()])
+                options=[
+                    discord.SelectOption(label=label, value=value, default=value == self.scope_value)
+                    for value, label in SCOPES.items()
+                ],
+            )
             self.scope.callback = self.pick_scope
             self.add_item(self.scope)
         if self.scope_value == "challenge":
             self.back = discord.ui.Button(label="Back", style=discord.ButtonStyle.secondary)
             self.back.callback = self.leave_challenge
             self.add_item(self.back)
-            self.package = discord.ui.Button(label="Package challenge", style=discord.ButtonStyle.primary,
-                                             disabled=self.challenge_value is None)
+            self.package = discord.ui.Button(
+                label="Package challenge",
+                style=discord.ButtonStyle.primary,
+                disabled=self.challenge_value is None,
+            )
         else:
             self.package = discord.ui.Button(label="Package", style=discord.ButtonStyle.primary)
         self.package.callback = self.proceed
@@ -113,9 +133,11 @@ class DownloadForm(discord.ui.View):
     def content(self):
         if self.scope_value == "challenge":
             picked = f" · {self.challenge_value}" if self.challenge_value else ""
-            return (f"Package {self.event} (One challenge).{picked} "
-                    "Pick a category and a challenge, then press Package challenge.")
-        return (f"Package {self.event} ({SCOPES[self.scope_value]}). Press Package.")
+            return (
+                f"Package {self.event} (One challenge).{picked} "
+                "Pick a category and a challenge, then press Package challenge."
+            )
+        return f"Package {self.event} ({SCOPES[self.scope_value]}). Press Package."
 
     async def refresh(self, interaction):
         self.render()
@@ -149,8 +171,9 @@ class DownloadForm(discord.ui.View):
     async def proceed(self, interaction):
         if self.scope_value == "challenge":
             if not (self.challenge_value and self.category_value):
-                await interaction.response.send_message("Pick a category and a challenge first.",
-                                                        ephemeral=True)
+                await interaction.response.send_message(
+                    "Pick a category and a challenge first.", ephemeral=True
+                )
                 return
             key = (self.event, self.category_value, self.challenge_value)
             await drop_components(interaction)
@@ -163,7 +186,8 @@ class DownloadForm(discord.ui.View):
         job_id = await self.downloads.enqueue(interaction, event, scope, challenge)
         await interaction.response.send_message(
             f"Packaging {event} ({SCOPES[scope]}). Job {job_id}. Use /ctf queue status for progress.",
-            ephemeral=True)
+            ephemeral=True,
+        )
 
     async def interaction_check(self, interaction):
         self.message = getattr(interaction, "message", None) or self.message
@@ -179,7 +203,7 @@ class DownloadForm(discord.ui.View):
 class Downloads:
     def __init__(self, bot):
         self.bot = bot
-        self.items = asyncio.Queue()
+        self.items: asyncio.Queue[str] = asyncio.Queue()
         self.task = None
 
     def start(self):
@@ -198,19 +222,28 @@ class Downloads:
     async def open(self, interaction):
         entries = self.bot.challenge_entries(interaction)
         if not entries:
-            await interaction.response.send_message("No catalogued challenges are available to you.", ephemeral=True)
+            await interaction.response.send_message(
+                "No catalogued challenges are available to you.", ephemeral=True
+            )
             return
         form = DownloadForm(self, interaction, entries)
         await interaction.response.send_message(form.content(), view=form, ephemeral=True)
 
     async def enqueue(self, interaction, event, scope, challenge=None):
-        return self.enqueue_request(event, scope, interaction.guild_id,
-                                    interaction.channel_id, interaction.user.id, challenge)
+        return self.enqueue_request(
+            event, scope, interaction.guild_id, interaction.channel_id, interaction.user.id, challenge
+        )
 
     def enqueue_request(self, event, scope, guild, channel, actor=0, challenge=None):
         job_id = uuid.uuid4().hex[:12]
-        config = json.dumps({"event": event, "scope": scope, "thread_log": True,
-                             "challenge": list(challenge) if challenge else None})
+        config = json.dumps(
+            {
+                "event": event,
+                "scope": scope,
+                "thread_log": True,
+                "challenge": list(challenge) if challenge else None,
+            }
+        )
         self.bot.store.create_job(job_id, "archive", guild, channel, actor, config)
         self.items.put_nowait(job_id)
         return job_id
@@ -222,8 +255,9 @@ class Downloads:
                 await self.execute(job_id)
             except Exception as error:
                 log.exception("Archive job %s failed", job_id)
-                self.bot.store.update_job(job_id, state="failed", error=str(error)[:500],
-                                          finished_at=int(time.time()))
+                self.bot.store.update_job(
+                    job_id, state="failed", error=str(error)[:500], finished_at=int(time.time())
+                )
             finally:
                 self.sweep()
                 self.items.task_done()
@@ -239,8 +273,18 @@ class Downloads:
         if guild is None:
             raise ValueError("The guild is unavailable")
         scope = "all" if config["scope"] == "challenge" else config["scope"]
-        plan = PullPlan(event=config["event"], guild=job.guild, channel=job.channel, thread=None,
-                        members=[], categories=["*"], scope=scope, mode="now", preset="", entries=[])
+        plan = PullPlan(
+            event=config["event"],
+            guild=job.guild,
+            channel=job.channel,
+            thread=None,
+            members=[],
+            categories=["*"],
+            scope=scope,
+            mode="now",
+            preset="",
+            entries=[],
+        )
         entries = self.bot.pulls.resolve(guild, plan)
         if config.get("challenge"):
             wanted = tuple(config["challenge"])
@@ -264,12 +308,26 @@ class Downloads:
             self.bot.store.update_job(job_id, progress=index, total=len(entries))
         destination = self.bot.settings.runtime / "packages" / f"{job_id}.tar.gz"
         result = await asyncio.to_thread(
-            build_package, self.bot.archive, destination, event=config["event"], scope=config["scope"],
-            entries=pairs, thread_logs=logs, include_thread_log=config["thread_log"],
-            paths=getattr(getattr(self.bot, "publisher", None), "paths", None))
-        self.bot.store.update_job(job_id, state="done", progress=len(entries), total=len(entries),
-                                  artifact=str(destination), artifact_sha256=result.get("sha256"),
-                                  artifact_bytes=result.get("bytes"), finished_at=int(time.time()))
+            build_package,
+            self.bot.archive,
+            destination,
+            event=config["event"],
+            scope=config["scope"],
+            entries=pairs,
+            thread_logs=logs,
+            include_thread_log=config["thread_log"],
+            paths=getattr(getattr(self.bot, "publisher", None), "paths", None),
+        )
+        self.bot.store.update_job(
+            job_id,
+            state="done",
+            progress=len(entries),
+            total=len(entries),
+            artifact=str(destination),
+            artifact_sha256=result.get("sha256"),
+            artifact_bytes=result.get("bytes"),
+            finished_at=int(time.time()),
+        )
         await self.announce(job, destination, result)
 
     async def deliver(self, destination, size):
@@ -292,8 +350,11 @@ class Downloads:
         if channel is None:
             return
         size = result.get("bytes", destination.stat().st_size)
-        embed = discord.Embed(title="Archive package ready", colour=discord.Colour.green(),
-                              description=f"Job {job.id} · {size / 1_048_576:.1f} MB")
+        embed = discord.Embed(
+            title="Archive package ready",
+            colour=discord.Colour.green(),
+            description=f"Job {job.id} · {size / 1_048_576:.1f} MB",
+        )
         embed.add_field(name="File", value=destination.name)
         embed.add_field(name="Challenges", value=str(result.get("challenges", 0)))
         embed.add_field(name="Transcripts", value="Included")
@@ -304,12 +365,16 @@ class Downloads:
             url = await self.deliver(destination, size)
             if url:
                 view = discord.ui.View()
-                view.add_item(discord.ui.Button(label=f"Download · {size / 1_048_576:.1f} MB", url=url,
-                                                style=discord.ButtonStyle.link))
+                view.add_item(
+                    discord.ui.Button(
+                        label=f"Download · {size / 1_048_576:.1f} MB", url=url, style=discord.ButtonStyle.link
+                    )
+                )
             delivery = {}
             if not url:
-                embed.add_field(name="Download", value="The download link is unavailable; ask a manager.",
-                                inline=False)
+                embed.add_field(
+                    name="Download", value="The download link is unavailable; ask a manager.", inline=False
+                )
         try:
             await channel.send(embed=embed, view=view, **delivery)
         except discord.HTTPException:

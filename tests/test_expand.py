@@ -1,4 +1,5 @@
 """A Markdown attachment is expanded in the thread, not only attached."""
+
 import tempfile
 import unittest
 from pathlib import Path
@@ -63,9 +64,12 @@ class StageTests(unittest.IsolatedAsyncioTestCase):
         self.thread = FakeThread()
 
     def flow(self):
-        bot = SimpleNamespace(store=self.store, repo=self.root,
-                              settings=SimpleNamespace(runtime=self.root / ".runtime"),
-                              fetch_channel=AsyncMock(return_value=self.thread))
+        bot = SimpleNamespace(
+            store=self.store,
+            repo=self.root,
+            settings=SimpleNamespace(runtime=self.root / ".runtime"),
+            fetch_channel=AsyncMock(return_value=self.thread),
+        )
         bot.store.card = lambda parent, challenge: SimpleNamespace(message=55)
         return SimpleNamespace(bot=bot)
 
@@ -73,8 +77,15 @@ class StageTests(unittest.IsolatedAsyncioTestCase):
         interaction = SimpleNamespace(user=SimpleNamespace(id=7, display_name="Polo", name="polo"))
         entry = SimpleNamespace(key=KEY, identifier="id-blinds")
         await submissions.Submissions.stage_writeup(
-            self.flow(), interaction, entry, SimpleNamespace(id=21), "Body text", None, "public",
-            [FakeAttachment("notes.md", b"# Title\n\nHello"), FakeAttachment("shot.txt", b"plain")])
+            self.flow(),
+            interaction,
+            entry,
+            SimpleNamespace(id=21),
+            "Body text",
+            None,
+            "public",
+            [FakeAttachment("notes.md", b"# Title\n\nHello"), FakeAttachment("shot.txt", b"plain")],
+        )
         self.assertEqual(len(self.thread.sent), 2)
         body, files = self.thread.sent[0]
         self.assertIn("Body text", body)
@@ -88,8 +99,15 @@ class StageTests(unittest.IsolatedAsyncioTestCase):
         interaction = SimpleNamespace(user=SimpleNamespace(id=7, display_name="Polo", name="polo"))
         entry = SimpleNamespace(key=KEY, identifier="id-blinds")
         await submissions.Submissions.stage_writeup(
-            self.flow(), interaction, entry, SimpleNamespace(id=21), "Body text", None, "public",
-            [FakeAttachment("shot.txt", b"plain")])
+            self.flow(),
+            interaction,
+            entry,
+            SimpleNamespace(id=21),
+            "Body text",
+            None,
+            "public",
+            [FakeAttachment("shot.txt", b"plain")],
+        )
         self.assertEqual(len(self.thread.sent), 1)
 
 

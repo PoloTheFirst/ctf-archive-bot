@@ -1,4 +1,5 @@
 """Poll the crawler's committed releases; organize releases across numbered competition folders."""
+
 import asyncio
 import io
 import json
@@ -11,9 +12,24 @@ from pathlib import Path
 
 import discord
 
-from .archive import (EVENT, PACKAGE, atomic_write, challenge_id, children, competition_number, component,
-                      crawler_read, delivery_stamp, encode, events, file_stamp, has_challenge_folder,
-                      read_catalog, read_challenge, release_files)
+from .archive import (
+    EVENT,
+    PACKAGE,
+    atomic_write,
+    challenge_id,
+    children,
+    competition_number,
+    component,
+    crawler_read,
+    delivery_stamp,
+    encode,
+    events,
+    file_stamp,
+    has_challenge_folder,
+    read_catalog,
+    read_challenge,
+    release_files,
+)
 from .discord_sync import active_auto_pull_rule, enroll_members, pull_selected_members
 from .sync import CATALOG, exclusive
 
@@ -63,7 +79,7 @@ def identity_candidates(name):
     for pattern in YEAR_SUFFIXES:
         match = pattern.search(name)
         if match is not None and match.start():
-            names.append(name[:match.start()])
+            names.append(name[: match.start()])
     return names
 
 
@@ -102,9 +118,11 @@ def hold_record(store):
     if not isinstance(value, dict):
         return dict(HOLD_DEFAULT, updated_at=None)
     reason, updated = value.get("reason"), value.get("updated_at")
-    return {"hold": value.get("hold") if isinstance(value.get("hold"), bool) else False,
-            "reason": reason if isinstance(reason, str) else "",
-            "updated_at": updated if type(updated) is int else None}
+    return {
+        "hold": value.get("hold") if isinstance(value.get("hold"), bool) else False,
+        "reason": reason if isinstance(reason, str) else "",
+        "updated_at": updated if type(updated) is int else None,
+    }
 
 
 def hold_state(store, environ=None):
@@ -113,14 +131,27 @@ def hold_state(store, environ=None):
     stored = hold_record(store)
     reason, updated = (stored["reason"], stored["updated_at"]) if stored else ("", None)
     if environ.get(HOLD_ENV) == "1":
-        return {"paused": True, "source": "env", "reason": reason, "env_override": True, "updated_at": updated}
-    return {"paused": bool(stored and stored["hold"]), "source": "runtime" if stored else "none",
-            "reason": reason, "env_override": False, "updated_at": updated}
+        return {
+            "paused": True,
+            "source": "env",
+            "reason": reason,
+            "env_override": True,
+            "updated_at": updated,
+        }
+    return {
+        "paused": bool(stored and stored["hold"]),
+        "source": "runtime" if stored else "none",
+        "reason": reason,
+        "env_override": False,
+        "updated_at": updated,
+    }
 
 
 def record_hold(store, hold, reason=""):
     """Persist the operator's requested hold so the next scan honours it without a restart."""
-    store.remember(HOLD_KEY, json.dumps({"hold": bool(hold), "reason": reason, "updated_at": int(time.time())}))
+    store.remember(
+        HOLD_KEY, json.dumps({"hold": bool(hold), "reason": reason, "updated_at": int(time.time())})
+    )
 
 
 def open_release(archive, repo, key, expected, first_number, runtime=None, folder=None):
@@ -168,7 +199,7 @@ async def send_package(thread, bot_id, handout, stream, *, current=lambda: True)
     chunk = min(limit, 8 * 1024**2) if handout.size > limit else max(handout.size, 1)
     count = max(1, math.ceil(handout.size / chunk))
     prefix = f"ctf-handout/{handout.sha256}/{chunk}/"
-    sent = set()
+    sent: set[str] = set()
     async for message in thread.history(limit=None):
         if message.author.id == bot_id and message.attachments:
             sent.update(e.footer.text for e in message.embeds if e.footer.text)
@@ -190,8 +221,10 @@ async def send_package(thread, bot_id, handout, stream, *, current=lambda: True)
             description = f"{handout.size:,} bytes · SHA-256 `{handout.sha256}`"
             if count > 1:
                 filename += f".part{i + 1:06d}"
-                description += (f"\nPart {i + 1} of {count}. Download all parts to one folder and run "
-                                f"`cat {handout.name}.part* > {handout.name}`.")
+                description += (
+                    f"\nPart {i + 1} of {count}. Download all parts to one folder and run "
+                    f"`cat {handout.name}.part* > {handout.name}`."
+                )
             embed = discord.Embed(title=filename, description=description)
             embed.set_footer(text=f"{prefix}{i}")
             upload = discord.File(io.BytesIO(data), filename=filename)
@@ -229,8 +262,10 @@ class ArchiveWatcher:
         delivered = {name: bot.store.delivered(channel) for name, channel in known.items()}
 
         if hold_state(bot.store)["paused"]:
-            self.pending = sum(delivered.get(key[0], {}).get(challenge_id(key)) not in (stamp, "baseline")
-                               for key, stamp in found.items())
+            self.pending = sum(
+                delivered.get(key[0], {}).get(challenge_id(key)) not in (stamp, "baseline")
+                for key, stamp in found.items()
+            )
             self.state = self.describe("Paused by operator")
             return
 
@@ -256,19 +291,31 @@ class ArchiveWatcher:
                 async with bot.work:
                     event = key[0]
                     if event not in parents:
-                        parents[event] = await bot.publisher.parent(anchor, event, bot.store.channels(anchor.guild.id))
+                        parents[event] = await bot.publisher.parent(
+                            anchor, event, bot.store.channels(anchor.guild.id)
+                        )
                     parent = parents[event]
-                    entry, package = await asyncio.to_thread(open_release, bot.archive, bot.repo, key, stamp,
-                                                            bot.first_number, bot.settings.runtime,
-                                                            folder=paths[event].joinpath(*key[1:]))
+                    entry, package = await asyncio.to_thread(
+                        open_release,
+                        bot.archive,
+                        bot.repo,
+                        key,
+                        stamp,
+                        bot.first_number,
+                        bot.settings.runtime,
+                        folder=paths[event].joinpath(*key[1:]),
+                    )
                     try:
-                        def current():
+
+                        def current(key=key):
                             return has_challenge_folder(bot.archive, key, paths)
-                        pulled = []
+
+                        pulled: list[tuple[int, int, list[int]] | None] = []
                         await bot.publisher.publish(parent, entry, enrollment=pulled)
                         card = bot.store.card(parent.id, entry.identifier)
-                        thread = await bot.publisher.thread(parent, card.message, entry, card.status,
-                                                            enrollment=pulled)
+                        thread = await bot.publisher.thread(
+                            parent, card.message, entry, card.status, enrollment=pulled
+                        )
                         if package:
                             handout = next(h for h in entry.handouts if h.name == PACKAGE)
                             await send_package(thread, bot.user.id, handout, package, current=current)
@@ -278,8 +325,11 @@ class ArchiveWatcher:
                                     await pull_selected_members(bot.store, thread)
                             else:
                                 if parent.id not in rosters:
-                                    rosters[parent.id] = [m async for m in parent.guild.fetch_members(limit=None)
-                                              if parent.permissions_for(m).view_channel]
+                                    rosters[parent.id] = [
+                                        m
+                                        async for m in parent.guild.fetch_members(limit=None)
+                                        if parent.permissions_for(m).view_channel
+                                    ]
                                 _, failed = await enroll_members(thread, rosters[parent.id], current=current)
                                 if failed:
                                     raise RuntimeError(f"{failed} member additions need a retry")
@@ -295,8 +345,11 @@ class ArchiveWatcher:
         async with bot.work:
             catalog = read_catalog(bot.settings.runtime / CATALOG, bot.first_number)
             bot.store.retire_moved(guild, bot.archive, catalog, found, paths)
-        self.state = self.describe("Retrying " + errors[0] if errors else
-                                   ("Waiting for files to settle" if self.pending else idle_state))
+        self.state = self.describe(
+            "Retrying " + errors[0]
+            if errors
+            else ("Waiting for files to settle" if self.pending else idle_state)
+        )
 
     def identify(self, discovered, folders, known, guild):
         """Map discovered folders onto competition identities, keeping their on-disk paths apart."""
@@ -331,7 +384,14 @@ class ArchiveWatcher:
     def snapshot(self):
         bot = self.bot
         channel = bot.get_channel(bot.anchor_id)
-        return dict(online=bot.online, updated=int(time.time()), watcher=self.state, pending=self.pending,
-                    last_scan=self.last_scan, archive=str(bot.archive), competition=bot.publisher.current,
-                    unbound=list(self.unbound),
-                    channel_url=channel.jump_url if channel is not None else None)
+        return dict(
+            online=bot.online,
+            updated=int(time.time()),
+            watcher=self.state,
+            pending=self.pending,
+            last_scan=self.last_scan,
+            archive=str(bot.archive),
+            competition=bot.publisher.current,
+            unbound=list(self.unbound),
+            channel_url=channel.jump_url if channel is not None else None,
+        )

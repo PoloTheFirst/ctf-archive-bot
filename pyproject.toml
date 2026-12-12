@@ -1,15 +1,15 @@
 [project]
 name = "ctf-archive-bot"
-version = "1.5.0"
+version = "1.5.1"
 license = "GPL-3.0-or-later"
 description = "A workstation-backed Discord challenge archive and status picker"
 requires-python = ">=3.11"
 dependencies = [
-    "cryptography>=51.0.1",
-    "discord.py>=2.5,<3",
-    "fastapi>=0.165.2",
-    "pydantic>=2.14.4",
-    "uvicorn>=0.55.0",
+  "cryptography>=51.0.1",
+  "discord.py>=2.5,<3",
+  "fastapi>=0.165.2",
+  "pydantic>=2.14.4",
+  "uvicorn>=0.55.0",
 ]
 
 [project.scripts]
@@ -24,6 +24,43 @@ build-backend = "setuptools.build_meta"
 packages = ["ctf_archive_bot"]
 
 [dependency-groups]
-dev = [
-    "httpx>=0.29.0",
+dev = ["httpx>=0.29.0"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 110
+
+[tool.ruff.lint]
+# Preserve intentional punctuation, display labels and width-sensitive test cases.
+allowed-confusables = [
+  "·",
+  "×",
+  "’",
+  "–",
+  "•",
+  "→",
+  "＂",
+  "＊",
+  "．",
+  "／",
+  "：",
+  "＜",
+  "＞",
+  "？",
+  "＼",
+  "｜",
+  "␛",
 ]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = ["E501", "W191", "E111", "E114", "E117"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+explicit_package_bases = true
+warn_unused_ignores = true
+check_untyped_defs = true
+
+[tool.ruff.lint.per-file-ignores]
+# Pytest rewrites test assertions to provide failure diagnostics.
+"tests/test_*.py" = ["S101"]

@@ -1,4 +1,5 @@
 """Drill-down chooser shared by every command that picks a challenge."""
+
 import discord
 
 from .archive import competition_order
@@ -47,24 +48,27 @@ class Picker(discord.ui.View):
             if card:
                 parts.append(f"Current status · {STATES[card.status][0]}")
         label = LABELS[min(len(self.path), len(LABELS) - 1)]
-        return "\n".join(parts + [f"Choose a {label}."])
+        return "\n".join([*parts, f"Choose a {label}."])
 
     def render(self):
         self.clear_items()
         choices = self.choices()
         start = self.page * PAGE_SIZE
-        visible = choices[start:start + PAGE_SIZE]
+        visible = choices[start : start + PAGE_SIZE]
         select = discord.ui.Select(
             placeholder=f"Choose a {LABELS[min(len(self.path), len(LABELS) - 1)]}",
-            options=[discord.SelectOption(label=clip(value, 100), value=str(index))
-                     for index, value in enumerate(visible)])
+            options=[
+                discord.SelectOption(label=clip(value, 100), value=str(index))
+                for index, value in enumerate(visible)
+            ],
+        )
 
         async def choose(interaction):
             value = visible[int(select.values[0])]
             if len(self.path) == 2:
                 self.stop()
                 await drop_components(interaction)
-                await self.on_pick(interaction, tuple(self.path + [value]))
+                await self.on_pick(interaction, tuple([*self.path, value]))
                 return
             self.path.append(value)
             self.page = 0
@@ -78,9 +82,11 @@ class Picker(discord.ui.View):
                 continue
             if step is not None and len(choices) <= PAGE_SIZE:
                 continue
-            button = discord.ui.Button(label=label, row=1,
-                                       disabled=(step == -1 and not self.page) or
-                                                (step == 1 and start + PAGE_SIZE >= len(choices)))
+            button = discord.ui.Button(
+                label=label,
+                row=1,
+                disabled=(step == -1 and not self.page) or (step == 1 and start + PAGE_SIZE >= len(choices)),
+            )
 
             async def navigate(interaction, direction=step):
                 if direction is None:

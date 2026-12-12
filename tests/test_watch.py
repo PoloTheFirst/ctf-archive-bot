@@ -16,7 +16,7 @@ from ctf_archive_bot.config import load
 from ctf_archive_bot.discord_sync import Publisher
 from ctf_archive_bot.state import Store
 from ctf_archive_bot.sync import reconcile
-from ctf_archive_bot.watch import ArchiveWatcher, PACKAGE, releases, send_package
+from ctf_archive_bot.watch import PACKAGE, ArchiveWatcher, releases, send_package
 
 
 class WatchTests(unittest.IsolatedAsyncioTestCase):
@@ -33,11 +33,19 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.store = Store(self.db)
         self.addCleanup(lambda: self.store.db.close())
         self.members = [SimpleNamespace(id=7), SimpleNamespace(id=8)]
-        self.roster = []
-        self.messages = []
-        self.uploads = []
-        self.bot = MagicMock(archive=self.archive, repo=self.repo, first_number=4, anchor_id=22, store=self.store,
-                             settings=load(self.repo, local=True), user=SimpleNamespace(id=7), work=asyncio.Lock())
+        self.roster: list[SimpleNamespace] = []
+        self.messages: list[SimpleNamespace] = []
+        self.uploads: list[tuple[str, bytes]] = []
+        self.bot = MagicMock(
+            archive=self.archive,
+            repo=self.repo,
+            first_number=4,
+            anchor_id=22,
+            store=self.store,
+            settings=load(self.repo, local=True),
+            user=SimpleNamespace(id=7),
+            work=asyncio.Lock(),
+        )
         self.bot.publisher.current = "4-event"
         self.parent = self.bot.get_channel.return_value
         self.parent.id = 22
@@ -56,16 +64,19 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         async def publish(parent, entry, **kwargs):
             self.store.reserve(parent.id, entry.identifier)
             self.store.checkpoint(parent.id, entry.identifier, message=23, signature="posted")
+
         self.bot.publisher.publish = AsyncMock(side_effect=publish)
 
         async def history(**kwargs):
             for message in self.messages:
                 yield message
+
         self.thread.history = history
 
         async def send(embed, file):
             self.uploads.append((file.filename, file.fp.read()))
             self.messages.append(SimpleNamespace(author=self.bot.user, embeds=[embed], attachments=[True]))
+
         self.thread.send = AsyncMock(side_effect=send)
         self.thread.fetch_members = AsyncMock(side_effect=lambda: list(self.roster))
         self.thread.add_user = AsyncMock(side_effect=self.roster.append)
@@ -82,7 +93,9 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_runtime_hold_pauses_without_a_restart(self):
         (self.folder / "README.md").write_text("Sample task")
-        self.store.remember("watcher_hold", json.dumps({"hold": True, "reason": "deploy window", "updated_at": 1}))
+        self.store.remember(
+            "watcher_hold", json.dumps({"hold": True, "reason": "deploy window", "updated_at": 1})
+        )
         await self.w.scan()
         await self.w.scan()
         self.assertEqual((self.w.state, self.w.pending), ("Paused by operator", 1))
@@ -132,9 +145,11 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "README.md").write_text("Sample task")
         future = MagicMock(id=24, guild=self.parent.guild)
+
         async def parent(anchor, event, known):
             self.store.bind(anchor.guild.id, event, future.id)
             return future
+
         self.bot.publisher.parent = AsyncMock(side_effect=parent)
         await self.w.scan()
         self.bot.publisher.publish.assert_not_awaited()
@@ -176,6 +191,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
             self.store.reserve(parent.id, entry.identifier)
             self.store.checkpoint(parent.id, entry.identifier, message=23, signature="posted")
             enrollment.append((1, 0, []))
+
         self.bot.publisher.publish = AsyncMock(side_effect=publish)
         await self.w.scan()
         await self.w.scan()
@@ -192,8 +208,10 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         (self.folder / "README.md").write_text("[Handouts](attachments.tar.gz)")
         await self.w.scan()
         self.bot.publisher.publish.assert_not_awaited()
-        self.thread.add_user.side_effect = [None, discord.Forbidden(
-            SimpleNamespace(status=403, reason="Forbidden"), "retry")]
+        self.thread.add_user.side_effect = [
+            None,
+            discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "retry"),
+        ]
         await self.w.scan()
         self.assertEqual(self.w.pending, 1)
         self.assertEqual(self.uploads, [(PACKAGE, data)])
@@ -266,9 +284,11 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.parent.guild.id = 1
         self.parent.guild = MagicMock(id=1, filesize_limit=1000)
         self.parent.permissions_for.return_value = SimpleNamespace(view_channel=True)
+
         async def members(**kwargs):
             for m in self.members:
                 yield m
+
         self.parent.guild.fetch_members = members
         self.bot.get_channel.return_value = self.parent
         self.thread = MagicMock(spec=discord.Thread)
@@ -276,9 +296,11 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.thread.archived = self.thread.locked = False
         self.thread.name = "misc - New"
         self.thread.guild = self.parent.guild
+
         async def empty(**kwargs):
-            for msg in []:
-                yield msg
+            return
+            yield
+
         self.thread.history = empty
         self.thread.fetch_members.return_value = []
         starter = MagicMock(id=23)
@@ -308,7 +330,8 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.store.bind(forum.guild.id, "4-event", forum.id)
         self.bot.get_channel.return_value = forum
         self.bot.publisher = Publisher(self.bot, self.store, self.repo, self.archive, "4-event")
-        threads = {}
+        threads: dict[int, MagicMock] = {}
+
         async def create_thread(name, **kwargs):
             thread = MagicMock(spec=discord.Thread)
             thread.id = 101 + len(threads)
@@ -317,6 +340,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
             thread.fetch_members.return_value = []
             threads[thread.id] = thread
             return SimpleNamespace(thread=thread)
+
         forum.create_thread.side_effect = create_thread
         self.bot.fetch_channel = AsyncMock(side_effect=threads.__getitem__)
         (self.folder / "README.md").write_text("Original category: misc")
@@ -361,6 +385,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_baseline_and_offline_arrivals(self):
         from ctf_archive_bot.archive import Challenge
+
         ident = Challenge(("4-event", "misc", "New"), "", ()).identifier
         self.store.reserve(22, ident)
         self.store.checkpoint(22, ident, message=33, signature="existing")
@@ -383,18 +408,20 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.thread.archived = True
         self.thread.edit = AsyncMock()
         self.thread.guild.filesize_limit = 3
-        handout = Handout(PACKAGE, 7, "f"*64)
+        handout = Handout(PACKAGE, 7, "f" * 64)
         stream = io.BytesIO(b"abcdefg")
         send = self.thread.send.side_effect
 
         async def interrupt(embed, file):
             await send(embed, file)
             raise ConnectionError("simulated lost acknowledgment")
+
         self.thread.send.side_effect = interrupt
         with self.assertRaises(ConnectionError):
             await send_package(self.thread, 7, handout, stream)
         self.thread.send.side_effect = send
         await send_package(self.thread, 7, handout, stream)
         self.assertEqual([x[1] for x in self.uploads], [b"abc", b"def", b"g"])
-        self.assertEqual([x.kwargs["archived"] for x in self.thread.edit.await_args_list],
-                         [False, True, False, True])
+        self.assertEqual(
+            [x.kwargs["archived"] for x in self.thread.edit.await_args_list], [False, True, False, True]
+        )

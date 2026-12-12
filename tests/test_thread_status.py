@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
@@ -26,9 +27,14 @@ class ThreadStatusTests(unittest.IsolatedAsyncioTestCase):
         (repo / ".runtime").mkdir()
         self.entries = {}
         self.identifiers = {}
-        self.bot = SimpleNamespace(repo=repo, archive=repo / "archive", store=self.store,
-                                   settings=load(repo, local=True),
-                                   fetch_channel=AsyncMock(), first_number=4)
+        self.bot = SimpleNamespace(
+            repo=repo,
+            archive=repo / "archive",
+            store=self.store,
+            settings=load(repo, local=True),
+            fetch_channel=AsyncMock(),
+            first_number=4,
+        )
         self.bot.publisher = Publisher(self.bot, self.store, repo, self.bot.archive, "4-example")
         self.sync = self.bot.thread_status = ThreadStatusSync(self.bot)
         self.thread = self.track(2, 3, "example", "misc - example")
@@ -36,7 +42,7 @@ class ThreadStatusTests(unittest.IsolatedAsyncioTestCase):
 
     def track(self, parent, ident, key, name):
         event = next(event for event, channel in self.store.channels(1).items() if channel == parent)
-        entry = Challenge((event, "misc", key), "f"*64, ())
+        entry = Challenge((event, "misc", key), "f" * 64, ())
         self.bot.archive.joinpath(*entry.key).mkdir(parents=True)
         self.entries[entry.key] = entry
         (self.bot.repo / ".runtime/catalog.json").write_bytes(encode(self.entries))
@@ -49,7 +55,7 @@ class ThreadStatusTests(unittest.IsolatedAsyncioTestCase):
 
     async def event(self, name, parent=2, ident=3):
         payload = SimpleNamespace(guild_id=1, parent_id=parent, thread_id=ident, data={"name": name})
-        await Bot.on_raw_thread_update(self.bot, payload)
+        await Bot.on_raw_thread_update(cast(Bot, self.bot), payload)
 
     async def test_manual_mark_is_not_a_solve_and_is_audited(self):
         # D8: only a confirmed flag changes status, so a hand-typed mark never reaches the store.
@@ -127,10 +133,12 @@ class ThreadStatusTests(unittest.IsolatedAsyncioTestCase):
         archived = self.track(4, 5, "archived", "☑️ Second")
         missing = self.track(4, 6, "missing", "✅ Missing")
         unrelated = SimpleNamespace(parent_id=4, id=88, name="☑️ Untracked")
+
         async def archived_threads(*, limit):
             self.assertIsNone(limit)
             for thread in [unrelated, missing, archived]:
                 yield thread
+
         guild = MagicMock(id=1)
         guild.active_threads = AsyncMock(return_value=[self.thread])
         guild.get_channel.return_value.archived_threads = archived_threads

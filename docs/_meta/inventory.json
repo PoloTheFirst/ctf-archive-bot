@@ -9,7 +9,7 @@
       "category": "reference",
       "kind": "guide",
       "frozen": false,
-      "sha256": "24e725b290af3ed4bd085e8a401595248be313281e073bcc94f2313f19ef116e",
+      "sha256": "b6330a8c6de7b6b48d4141a24ea4bd650b3c57177dae23476ba395ba434424b9",
       "note": "Existing document preserved during BCM migration."
     },
     {
@@ -19,7 +19,7 @@
       "category": "governance",
       "kind": "guide",
       "frozen": false,
-      "sha256": "25a30e29d36e180ff63663060fcac58734d6904f217b59b52a44e908e4e47caf",
+      "sha256": "7102e1b3f43bd9c9c747e98c4252276ef4f0e42c6a8be87022384a1c607f3665",
       "note": "Existing document preserved during BCM migration."
     },
     {
@@ -29,7 +29,7 @@
       "category": "usage",
       "kind": "guide",
       "frozen": false,
-      "sha256": "5a91550e938a46e0bece166209e217f8f55133dc1e3261a8105101cb35d781a3",
+      "sha256": "6ae74b84e019129cae223876c736fe28bdf4504b922568f7cb1a7e02021c3c40",
       "note": "Existing document preserved during BCM migration."
     },
     {
@@ -41,6 +41,16 @@
       "frozen": false,
       "sha256": "f9480aadf12edc4ecf5b91a978db42a2ebb5ca530dc13a31e13b072c35a442b0",
       "note": "Existing document preserved during BCM migration."
+    },
+    {
+      "path": "docs/history/bot/v1.5.0/release/reports/previous-changelog.txt",
+      "originalPath": "docs/history/bot/v1.5.0/release/reports/previous-changelog.txt",
+      "version": "1.5.0",
+      "category": "release",
+      "kind": "record",
+      "frozen": true,
+      "sha256": "f2c71a1c9d12bf2c204acf04844e9d692214ab381f943ba935890034136012c2",
+      "note": "Archived release notes."
     }
   ],
   "moves": []

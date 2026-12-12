@@ -5,9 +5,11 @@ project:
   lifecycle: active
   github: "PoloTheFirst/ctf-archive-bot"
 blueprint:
+  version: "1.11.0"
   archetype: "bots-and-automation"
   tier: "public-oss"
-  skills: []
+  skills:
+    - skills/project-blueprint
 docs:
   index: README.md
   include:
@@ -36,3 +38,8 @@ versions:
     transform: bcm_version_code
 couplings: []
 links: []
+
+governance:
+  adapters: [codex, antigravity, dsh]
+  public_repo: true
+  sync_managed_blocks: true
